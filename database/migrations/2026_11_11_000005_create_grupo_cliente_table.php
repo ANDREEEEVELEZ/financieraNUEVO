@@ -6,25 +6,22 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::create('grupo_cliente', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('grupo_id')->constrained('grupos')->onDelete('cascade'); 
-            $table->foreignId('cliente_id')->constrained('clientes')->onDelete('cascade');
-            $table->date('fecha_ingreso')->nullable();
-            $table->string('rol')->nullable();
-            $table->string('estado_grupo_cliente')->nullable();
+            $table->foreignId('grupo_id')->constrained('grupos')->restrictOnDelete();
+            $table->foreignId('cliente_id')->constrained('clientes')->restrictOnDelete();
+            $table->string('rol', 30)->nullable();
+            $table->date('fecha_ingreso');
+            $table->date('fecha_salida')->nullable();
+            $table->string('estado', 20)->default('activo');
             $table->timestamps();
+
+            $table->index(['grupo_id', 'fecha_salida']);
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::dropIfExists('grupo_cliente');

@@ -4,6 +4,10 @@ Rules for AI agents and for code review (GGA reads this file). Every rule here i
 checkable on a diff. If a rule does not apply to the change, ignore it instead of
 inventing an issue.
 
+Report defects caused by the candidate, including regressions in unchanged
+consumers. Pre-existing issues outside the diff are follow-up advisories, not
+reasons to demand unrelated changes before accepting this candidate.
+
 ## Project
 
 - Laravel 12, PHP 8.4, Filament 3.3, MySQL 8.4, Vite 6 + Tailwind 4.
@@ -15,6 +19,21 @@ inventing an issue.
 - Roles: `super_admin`, `Asesor`, `Jefe de operaciones`, `Jefe de creditos`.
   There is no `Cajero` role: the advisor collects from their portfolio, the
   Jefe de operaciones registers the disbursement.
+
+## Domain and infrastructure scope
+
+- The 18 domain tables are defined by ADR 0001. Domain state, Spanish table naming
+  and one-table-per-migration rules apply to those entities, not framework storage.
+- Preserve standard Laravel infrastructure: `users`, `password_reset_tokens`,
+  `sessions`, cache/queue tables and permission-package tables. Do not add domain
+  `estado` columns or split their existing framework migrations to satisfy domain
+  conventions. The approved user activation field is the boolean `users.active`.
+- Existing infrastructure definitions outside the changed behavior remain intact.
+  In particular, the unchanged indexed, nullable `sessions.user_id` definition is
+  not a request to add a constraint. New or changed FK definitions still require
+  the applicable explicit constraint/deletion policy; domain FKs keep `_id` names.
+- This scope does not exempt infrastructure from security, authorization, secret
+  handling or validation requirements, and does not change GGA's strict mode.
 
 ## Commands
 
@@ -47,9 +66,9 @@ php artisan migrate          # local MySQL container must be running
 9. **No raw SQL with interpolated values.** Use bindings or the query builder.
 10. **Blade output with `{{ }}`.** `{!! !!}` only for trusted, already-sanitized
     HTML, and that case must be justified in the diff.
-11. **Every entity carries `estado`.** No table is created without it, except
-    append-only logs such as `prestamo_historial`, which are neither edited nor
-    deleted.
+11. **Every domain entity carries `estado`.** No domain table is created without
+    it, except append-only logs such as `prestamo_historial`, which are neither
+    edited nor deleted.
 12. **No physical deletes.** `delete()` and `DROP` on domain rows are forbidden;
     a record is retired by changing its `estado`. Deleting destroys the audit
     trail.
@@ -68,7 +87,8 @@ fixing a feature.
 - `app/Services` — business logic that spans more than one model or touches money.
 - `app/Http/Controllers` — thin: validate, delegate, return.
 - `app/Policies` — Filament Shield policies. Keep them in sync with resources.
-- `database/migrations` — one file per table, final schema only.
+- `database/migrations` — one file per domain table, final schema only; preserve
+  existing framework migration grouping as described above.
 - `docs/adr` — decision records. A domain-model change ships with an ADR, not
   with a comment in the code.
 
