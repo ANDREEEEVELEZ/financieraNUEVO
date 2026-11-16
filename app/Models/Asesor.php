@@ -2,13 +2,12 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Asesor extends Model
+class Asesor extends DomainModel
 {
-    use HasFactory;
-
     protected $table = 'asesores';
 
     protected $fillable = [
@@ -16,25 +15,35 @@ class Asesor extends Model
         'user_id',
         'codigo_asesor',
         'fecha_ingreso',
-        'estado_asesor',
+        'estado',
     ];
 
-    // Relaciones con tablas
-    public function persona()
+    protected function casts(): array
     {
-        return $this->belongsTo(Persona::class);
+        return [
+            'persona_id' => 'integer',
+            'user_id' => 'integer',
+            'fecha_ingreso' => 'date',
+            'estado' => EstadoRegistro::class,
+        ];
     }
 
-    public function user()
+    public function persona(): BelongsTo
+    {
+        return $this->belongsTo(Persona::class, 'persona_id');
+    }
+
+    public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
     }
-    
-    public function grupos()
+
+    public function grupos(): HasMany
     {
         return $this->hasMany(Grupo::class);
     }
-    public function clientes()
+
+    public function clientes(): HasMany
     {
         return $this->hasMany(Cliente::class);
     }
