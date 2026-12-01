@@ -2,73 +2,64 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\Grupo;
-use App\Models\PrestamoIndividual;
-use App\Models\CuotasGrupales;
+use App\Models\Prestamo;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
-use Illuminate\Support\Facades\View;
+use Illuminate\Http\Request;
 
 class ContratoGrupoController extends Controller
 {
-    public function imprimirContratos($grupoId)
+    public function imprimirContratos(Request $request, Prestamo $prestamo)
     {
-        $user = request()->user();
+        $this->authorizeLoan($request, $prestamo);
 
-        $grupo = Grupo::with(['clientes.persona', 'prestamos'])->findOrFail($grupoId);
-        $prestamoGrupal = $grupo->prestamos->sortByDesc('id')->first(); // Toma el préstamo grupal más reciente
-        
-        // Validar que el préstamo esté aprobado
-        if (!$prestamoGrupal || strtolower($prestamoGrupal->estado) !== 'aprobado') {
-            abort(403, 'Solo se pueden imprimir contratos de préstamos aprobados.');
-        }
+        $estado = $prestamo->estado instanceof \BackedEnum
+            ? $prestamo->estado->value
+            : (string) $prestamo->estado;
 
-        $contratosHtml = '';
+        abort_unless($estado === 'aprobado', 403, 'Solo se pueden imprimir contratos de prestamos aprobados.');
 
-        foreach ($grupo->clientes as $cliente) {
-            $persona = $cliente->persona;
-            $prestamoIndividual = PrestamoIndividual::where('prestamo_id', $prestamoGrupal->id ?? null)
-                ->where('cliente_id', $cliente->id)
-                ->first();
-            $monto = $prestamoIndividual->monto_prestado_individual ?? 0;
-            $plazo = $prestamoGrupal->cantidad_cuotas ?? 4;
-            $cuota = $prestamoIndividual->monto_cuota_prestamo_individual ?? 0;
-            $total = $prestamoIndividual->monto_devolver_individual ?? 0;
-            $seguro = $prestamoIndividual->seguro ?? 0;
+        $prestamo->load(['participaciones' => fn ($query) => $query
+            ->with(['cliente.persona', 'cuotas'])->withSum('cuotas', 'monto_total')]);
+        abort_if($prestamo->participaciones->isEmpty(), 422, 'No existe una cartilla contractual definida para este préstamo.');
 
-            // Generar cronograma individual basado en las fechas de cuotas grupales
-            // pero usando el monto individual de cada cliente
-            $cuotas = CuotasGrupales::where('prestamo_id', $prestamoGrupal->id ?? null)
-                ->orderBy('numero_cuota')
-                ->get();
-            $cronograma = [];
-            $cronograma_grupal = [];
-            foreach ($cuotas as $c) {
-                $cronograma[] = [
-                    'fecha' => $c->fecha_vencimiento,
-                    'monto' => $prestamoIndividual->monto_cuota_prestamo_individual ?? 0,
+        $contratos = $prestamo->participaciones
+            ->map(function ($participacion) use ($prestamo): array {
+                $cuotas = $participacion->cuotas->sortBy('numero_cuota')->values();
+                abort_if($cuotas->isEmpty(), 422, 'El contrato requiere un cronograma contractual validado.');
+                $total = (string) $participacion->cuotas_sum_monto_total;
+
+                return [
+                    'cliente' => $participacion->cliente?->persona,
+                    'monto' => (string) $participacion->monto_participacion,
+                    'total' => $total,
+                    'cuotas' => $cuotas,
+                    'plazo' => $prestamo->numero_cuotas,
+                    'tasa_interes' => $prestamo->tasa_interes,
                 ];
-                $cronograma_grupal[] = [
-                    'fecha' => $c->fecha_vencimiento,
-                    'monto' => $c->monto_cuota_grupal,
-                ];
-            }
+            })
+            ->filter(fn (array $contrato): bool => $contrato['cliente'] !== null)
+            ->values();
 
-            $contratosHtml .= View::make('contratos.contrato', [
-                'cliente' => $persona,
-                'monto' => $monto,
-                'plazo' => $plazo,
-                'cuota' => $cuota,
-                'total' => $total,
-                'seguro' => $seguro,
-                'ciclo' => $cliente->ciclo ?? '',
-                'cronograma' => $cronograma,
-                'cronograma_grupal' => $cronograma_grupal,
-            ])->render();
-            $contratosHtml .= '<div style="page-break-after: always;"></div>';
-        }
+        $pdf = Pdf::loadView('contratos.contrato', [
+            'contratos' => $contratos,
+            'prestamo' => $prestamo,
+        ]);
 
-        $pdf = Pdf::loadHTML($contratosHtml);
-        return $pdf->download('Contrado del Grupo '.$grupo->nombre_grupo.'.pdf');
+        return $pdf->download('Contrato del prestamo '.$prestamo->id.'.pdf');
+    }
+
+    private function authorizeLoan(Request $request, Prestamo $prestamo): void
+    {
+        $user = $request->user();
+
+        abort_unless($user instanceof User, 403);
+
+        $visible = Prestamo::query()
+            ->visiblePorUsuario($user)
+            ->whereKey($prestamo->getKey())
+            ->exists();
+
+        abort_unless($visible, 403);
     }
 }

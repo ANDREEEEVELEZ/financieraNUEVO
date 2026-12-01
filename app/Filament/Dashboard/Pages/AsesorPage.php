@@ -2,282 +2,94 @@
 
 namespace App\Filament\Dashboard\Pages;
 
-use Filament\Pages\Page;
-use App\Models\Grupo;
-use App\Models\Mora;
-use App\Models\Pago;
-use App\Models\Cliente;
 use App\Models\Prestamo;
-use App\Models\CuotasGrupales;
+use App\Models\User;
+use Filament\Pages\Page;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
-use App\Models\Asesor as AsesorModel;
-
-class AsesorPage  extends Page
+class AsesorPage extends Page
 {
     protected static ?string $navigationIcon = 'heroicon-o-chart-bar';
-    protected static string $view = 'filament.dashboard.pages.asesor';
-    protected static ?string $navigationLabel = 'Panel asesor';
-    protected static ?string $title = 'PANEL ASESOR';
 
+    protected static string $view = 'filament.dashboard.pages.asesor';
+
+    protected static ?string $navigationLabel = 'Panel asesor';
+
+    protected static ?string $title = 'Panel asesor';
 
     public function getViewData(): array
     {
-        $desde = request('desde');
-        $hasta = request('hasta');
         $user = request()->user();
-
-        $clientesQuery = Cliente::query();
-        $prestamosQuery = Prestamo::query();
-        if ($desde) {
-            $clientesQuery->whereDate('created_at', '>=', $desde);
-        }
-        if ($hasta) {
-            $clientesQuery->whereDate('created_at', '<=', $hasta);
+        if (! $user instanceof User || ! $user->hasActiveAccess()) {
+            abort(403);
         }
 
-        $gruposQueryBase = Grupo::query();
-
-        $gruposQuery = (clone $gruposQueryBase);
-
-        if ($desde) {
-            $gruposQuery->whereDate('created_at', '>=', $desde);
-        }
-        if ($hasta) {
-            $gruposQuery->whereDate('created_at', '<=', $hasta);
-        }
-
-
-
-        if ($user->hasRole('Asesor')) {
-            $asesor = AsesorModel::where('user_id', $user->id)->first();
-            if ($asesor) {
-                $clientesQuery->where('asesor_id', $asesor->id);
-                $gruposQuery->whereHas('clientes', function ($q) use ($asesor) {
-                    $q->where('asesor_id', $asesor->id);
-                });
-                $prestamosQuery->whereHas('grupo.clientes', function ($q) use ($asesor) {
-                    $q->where('asesor_id', $asesor->id);
-                });
-            }
-        }
-
-
-        if ($desde) {
-            $prestamosQuery->whereDate('created_at', '>=', $desde);
-        }
-        if ($hasta) {
-            $prestamosQuery->whereDate('created_at', '<=', $hasta);
-        }
-
-        $prestamoIds = $prestamosQuery->pluck('id')->toArray();
-
-
-        $totalClientes = $clientesQuery->count();
-        $totalGrupos = $gruposQuery->count();
-        $totalPrestamos = count($prestamoIds);
-
-
-        $cuotasQuery = CuotasGrupales::whereIn('prestamo_id', $prestamoIds);
-
-
-        if ($desde) {
-            $cuotasQuery->whereDate('fecha_vencimiento', '>=', $desde);
-        }
-        if ($hasta) {
-            $cuotasQuery->whereDate('fecha_vencimiento', '<=', $hasta);
-        }
-
-
-        $cuotasVigentes = (clone $cuotasQuery)->where('estado_cuota_grupal', 'vigente')->count();
-        $cuotasEnMora = (clone $cuotasQuery)->where('estado_cuota_grupal', 'mora')->count();
-        $cuotasCanceladas = (clone $cuotasQuery)->where('estado_cuota_grupal', 'cancelada')->count();
-
-
-        $cuotasConMora = (clone $cuotasQuery)->with('mora')
-            ->where('estado_cuota_grupal', 'mora')
-            ->whereHas('mora', function ($q) {
-                $q->where('estado_mora', 'pendiente');
-            })->get();
-
-        $montoTotalMora = $cuotasConMora->sum(function ($cuota) {
-            return $cuota->mora ? $cuota->mora->getMontoMoraCalculadoAttribute() : 0;
-        });
-
-        $totalMorasHistoricas = Mora::whereHas('cuotaGrupal', function ($q) use ($prestamoIds) {
-            $q->whereIn('prestamo_id', $prestamoIds);
-        })->count();
-
-
-        $pagosQuery = Pago::whereHas('cuotaGrupal', function ($q) use ($prestamoIds) {
-            $q->whereIn('prestamo_id', $prestamoIds);
-        });
-
-        $totalPagosRegistrados = $pagosQuery->count();
-        $pagosAprobados = (clone $pagosQuery)->where('estado_pago', 'Aprobado')->count();
-        $pagosPendientes = (clone $pagosQuery)->where('estado_pago', 'Pendiente')->count();
-        $pagosRechazados = (clone $pagosQuery)->where('estado_pago', 'Rechazado')->count();
-
-
-        $cuotasEstadosBar = [
-            'Vigentes' => $cuotasVigentes,
-            'En Mora' => $cuotasEnMora,
-            'Canceladas' => $cuotasCanceladas,
-        ];
-
-
-        $pagosPie = [
-            'Aprobados' => $pagosAprobados,
-            'Pendientes' => $pagosPendientes,
-            'Rechazados' => $pagosRechazados,
-        ];
-
-        $pagosPorFecha = (clone $pagosQuery)
-            ->where('estado_pago', 'Aprobado')
-            ->selectRaw('DATE(fecha_pago) as fecha, SUM(monto_pagado) as total')
-            ->groupBy('fecha')
-            ->orderBy('fecha')
-            ->pluck('total', 'fecha')
-            ->map(function($monto) {
-                return (float) $monto;
-            });
-
-
-        $gruposEnMoraQuery = $gruposQueryBase->with([
-            'clientes',
-            'prestamos' => function($query) {
-                $query->orderByDesc('id');
-            },
-            'prestamos.cuotasGrupales' => function($query) use ($desde, $hasta) {
-                if ($desde) {
-                    $query->whereDate('fecha_vencimiento', '>=', $desde);
-                }
-                if ($hasta) {
-                    $query->whereDate('fecha_vencimiento', '<=', $hasta);
-                }
-            },
-            'prestamos.cuotasGrupales.mora'
-        ]);
-
-        $gruposEnMora = $gruposEnMoraQuery->get()->filter(function($grupo) use ($desde, $hasta) {
-            $prestamoPrincipal = $grupo->prestamos->first();
-
-            if ($prestamoPrincipal) {
-
-                $tieneCuotaEnMora = $prestamoPrincipal->cuotasGrupales->contains(function($cuota) use ($desde, $hasta) {
-
-                    if ($cuota->estado_cuota_grupal !== 'mora') {
-                        return false;
-                    }
-
-
-                    if ($desde && $cuota->fecha_vencimiento < $desde) {
-                        return false;
-                    }
-                    if ($hasta && $cuota->fecha_vencimiento > $hasta) {
-                        return false;
-                    }
-
-                    return true;
-                });
-
-                return $tieneCuotaEnMora;
-            }
-
-            return false;
-        })->map(function($grupo) use ($desde, $hasta) {
-            $numeroIntegrantes = $grupo->clientes->count();
-            $prestamoPrincipal = $grupo->prestamos->first();
-
-
-            $montoMoraGrupo = 0;
-            if ($prestamoPrincipal) {
-                foreach ($prestamoPrincipal->cuotasGrupales as $cuota) {
-                    if ($cuota->estado_cuota_grupal === 'mora' && $cuota->mora && $cuota->mora->estado_mora === 'pendiente') {
-
-                        $incluirCuota = true;
-                        if ($desde && $cuota->fecha_vencimiento < $desde) {
-                            $incluirCuota = false;
-                        }
-                        if ($hasta && $cuota->fecha_vencimiento > $hasta) {
-                            $incluirCuota = false;
-                        }
-
-                        if ($incluirCuota) {
-                            $montoMoraGrupo += $cuota->mora->getMontoMoraCalculadoAttribute();
-                        }
-                    }
-                }
-            }
-
-            return [
-                'nombre' => $grupo->nombre_grupo,
-                'numero_integrantes' => $numeroIntegrantes,
-                'estado' => 'En mora',
-                'monto_mora' => $montoMoraGrupo,
-            ];
-        })->filter(function($grupo) {
-            return $grupo['monto_mora'] > 0;
-        })->sortByDesc('monto_mora');
-
-
-        $moraPorGrupo = $gruposQueryBase->with(['prestamos.cuotasGrupales' => function($query) use ($desde, $hasta) {
-                if ($desde) {
-                    $query->whereDate('fecha_vencimiento', '>=', $desde);
-                }
-                if ($hasta) {
-                    $query->whereDate('fecha_vencimiento', '<=', $hasta);
-                }
-            }, 'prestamos.cuotasGrupales.mora'])
-            ->get()
-            ->mapWithKeys(function($grupo) use ($desde, $hasta) {
-                $mora = 0;
-                foreach ($grupo->prestamos as $prestamo) {
-                    foreach ($prestamo->cuotasGrupales as $cuota) {
-                        if ($cuota->estado_cuota_grupal === 'mora' && $cuota->mora && $cuota->mora->estado_mora === 'pendiente') {
-
-                            $incluirCuota = true;
-                            if ($desde && $cuota->fecha_vencimiento < $desde) {
-                                $incluirCuota = false;
-                            }
-                            if ($hasta && $cuota->fecha_vencimiento > $hasta) {
-                                $incluirCuota = false;
-                            }
-
-                            if ($incluirCuota) {
-                                $mora += $cuota->mora->getMontoMoraCalculadoAttribute();
-                            }
-                        }
-                    }
-                }
-                return [$grupo->nombre_grupo => $mora];
-            })
-            ->filter(function($mora) {
-                return $mora > 0;
-            })
-            ->sortByDesc(function($value) {
-                return $value;
-            })
-            ->take(10);
+        $asesorId = $user->hasRole('Asesor') ? $user->asesor?->id : null;
+        $visible = Prestamo::query()->visiblePorUsuario($user)->select('prestamos.id')->getQuery();
+        $query = $this->portfolioQuery($visible, request('desde'), request('hasta'));
+        $loans = $query->get();
+        $totals = DB::query()->fromSub($query, 'portfolio')->selectRaw(
+            'coalesce(sum(mora_pendiente), 0) as mora,
+             coalesce(sum(saldo_capital), 0) as capital,
+             coalesce(sum(saldo_interes), 0) as interes'
+        )->first();
 
         return [
-            'totalGrupos' => $totalGrupos,
-            'totalClientes' => $totalClientes,
-            'totalPrestamos' => $totalPrestamos,
-            'totalPagosRegistrados' => $totalPagosRegistrados,
-            'totalMorasHistoricas' => $totalMorasHistoricas,
-
-            'cuotasVigentes' => $cuotasVigentes,
-            'cuotasEnMora' => $cuotasEnMora,
-            'cuotasCanceladas' => $cuotasCanceladas,
-            'montoTotalMora' => $montoTotalMora,
-            'pagosAprobados' => $pagosAprobados,
-            'pagosPendientes' => $pagosPendientes,
-            'pagosRechazados' => $pagosRechazados,
-            'cuotasEstadosBar' => $cuotasEstadosBar,
-            'pagosPorFecha' => $pagosPorFecha,
-            'pagosPie' => $pagosPie, 
-            'grupos' => $gruposEnMora,
-            'moraPorGrupo' => $moraPorGrupo,
+            'prestamos' => $loans,
+            'totalGrupos' => DB::table('grupos')->when($asesorId !== null, fn ($q) => $q->where('asesor_id', $asesorId))->count(),
+            'totalClientes' => DB::table('clientes')->when($asesorId !== null, fn ($q) => $q->where('asesor_id', $asesorId))->count(),
+            'totalPrestamos' => $loans->count(),
+            'totalPagos' => (int) $loans->sum('pagos_count'),
+            'totalMora' => (string) $totals->mora,
+            'totalSaldoCapital' => (string) $totals->capital,
+            'totalSaldoInteres' => (string) $totals->interes,
+            'mensaje' => null,
         ];
+    }
+
+    private function portfolioQuery(Builder $visible, ?string $desde, ?string $hasta): Builder
+    {
+        $applied = DB::table('detalles_pago as d')->join('pagos as pg', 'pg.id', '=', 'd.pago_id')
+            ->where('d.estado', 'activo')->where('pg.estado', 'registrado')
+            ->whereIn('pg.prestamo_id', clone $visible)
+            ->select('d.cuota_individual_id')
+            ->selectRaw('sum(d.monto_capital) as capital, sum(d.monto_interes) as interes, sum(d.monto_mora) as mora')
+            ->groupBy('d.cuota_individual_id');
+
+        $debt = DB::table('cuota_individual as ci')->join('participaciones as pa', 'pa.id', '=', 'ci.participacion_id')
+            ->leftJoinSub($applied, 'a', 'a.cuota_individual_id', '=', 'ci.id')
+            ->leftJoin('moras as m', 'm.cuota_individual_id', '=', 'ci.id')
+            ->whereIn('pa.prestamo_id', clone $visible)->select('pa.prestamo_id')
+            ->selectRaw("sum(ci.monto_total) as monto_total,
+                sum(case when ci.estado = 'cancelada' then 0 else ci.monto_capital - coalesce(a.capital, 0) end) as saldo_capital,
+                sum(case when ci.estado = 'cancelada' then 0 else ci.monto_interes - coalesce(a.interes, 0) end) as saldo_interes,
+                sum(case when ci.estado = 'cancelada' then 0 else greatest(coalesce(m.monto_mora, 0) - coalesce(a.mora, 0), 0) end) as mora_pendiente,
+                max(case when ci.estado = 'cancelada' then null else m.estado end) as mora_estado")
+            ->groupBy('pa.prestamo_id');
+
+        $payments = DB::table('pagos')->where('estado', 'registrado')->whereIn('prestamo_id', clone $visible)
+            ->select('prestamo_id')->selectRaw('sum(monto) as total, count(*) as total_count')->groupBy('prestamo_id');
+
+        return DB::table('prestamos as p')
+            ->leftJoin('grupos as g', 'g.id', '=', 'p.grupo_id')
+            ->leftJoin('clientes as c', 'c.id', '=', 'p.cliente_id')
+            ->leftJoin('personas as pe', 'pe.id', '=', 'c.persona_id')
+            ->leftJoinSub($debt, 'debt', 'debt.prestamo_id', '=', 'p.id')
+            ->leftJoinSub($payments, 'paid', 'paid.prestamo_id', '=', 'p.id')
+            ->select(['p.id as prestamo_id', 'p.tipo', 'p.estado as prestamo_estado', 'p.numero_cuotas', 'p.fecha_solicitud',
+                'g.nombre as grupo_nombre', 'pe.nombre as cliente_nombre', 'pe.apellidos as cliente_apellidos', 'debt.mora_estado'])
+            ->selectRaw('coalesce(debt.monto_total, 0) as monto_total,
+                coalesce(debt.saldo_capital, 0) as saldo_capital, coalesce(debt.saldo_interes, 0) as saldo_interes,
+                coalesce(debt.mora_pendiente, 0) as mora_pendiente,
+                coalesce(paid.total, 0) as pagos_total, coalesce(paid.total_count, 0) as pagos_count')
+            ->selectRaw('(select person.nombre from participaciones part join clientes client on client.id = part.cliente_id
+                join personas person on person.id = client.persona_id where part.prestamo_id = p.id order by part.id limit 1) as participante_nombre')
+            ->selectRaw('(select person.apellidos from participaciones part join clientes client on client.id = part.cliente_id
+                join personas person on person.id = client.persona_id where part.prestamo_id = p.id order by part.id limit 1) as participante_apellidos')
+            ->whereIn('p.id', $visible)
+            ->when($desde, fn ($q) => $q->whereDate('p.fecha_solicitud', '>=', $desde))
+            ->when($hasta, fn ($q) => $q->whereDate('p.fecha_solicitud', '<=', $hasta))
+            ->orderByDesc('p.id')->limit(100);
     }
 }

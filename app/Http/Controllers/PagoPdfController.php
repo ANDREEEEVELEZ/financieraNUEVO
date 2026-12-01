@@ -2,53 +2,48 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use App\Models\Pago;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 
 class PagoPdfController extends Controller
 {
     public function exportar(Request $request)
     {
         $user = $request->user();
-        $query = Pago::query();
 
-        // Si es un asesor, solo mostrar los pagos de sus grupos
-        if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-            if ($asesor) {
-                $query->whereHas('cuotaGrupal.prestamo.grupo', function ($q) use ($asesor) {
-                    $q->where('asesor_id', $asesor->id);
-                });
-            }
-        }
-        // Si es Jefe de Créditos o Jefe de Operaciones, puede ver todos los pagos
-        elseif (!$user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-            return response()->json(['error' => 'No autorizado'], 403);
-        }
+        abort_unless($user instanceof User && $user->hasActiveAccess(), 403);
 
-        // Aplicar filtros adicionales
+        $query = Pago::query()
+            ->with(['prestamo.grupo', 'prestamo.cliente.persona'])
+            ->whereHas('prestamo', fn (Builder $loan): Builder => $loan->visiblePorUsuario($user));
+
         if ($request->filled('grupo')) {
-            $query->whereHas('cuotaGrupal.prestamo.grupo', function ($q) use ($request) {
-                $q->where('id', $request->input('grupo'));
+            $grupo = $request->string('grupo')->toString();
+
+            $query->whereHas('prestamo.grupo', function ($grupoQuery) use ($grupo): void {
+                $grupoQuery->where('nombre', 'like', '%'.$grupo.'%');
             });
         }
 
         if ($request->filled('from')) {
-            $query->whereDate('fecha_pago', '>=', $request->input('from'));
+            $query->whereDate('fecha_pago', '>=', $request->date('from'));
         }
+
         if ($request->filled('until')) {
-            $query->whereDate('fecha_pago', '<=', $request->input('until'));
-        }
-        if ($request->filled('estado_pago') && $request->input('estado_pago') !== '') {
-            $query->where('estado_pago', $request->input('estado_pago'));
+            $query->whereDate('fecha_pago', '<=', $request->date('until'));
         }
 
-        $pagos = $query->with(['cuotaGrupal.prestamo.grupo'])->get();
+        if (in_array($request->input('estado'), ['registrado', 'anulado'], true)) {
+            $query->where('estado', $request->input('estado'));
+        }
 
-        $pdf = Pdf::loadView('pdf.pagos', compact('pagos'))
-          ->setOptions(['isPhpEnabled' => true]);
+        $pagos = $query->orderByDesc('fecha_pago')->get();
 
-return $pdf->download('reporte_pagos.pdf');
+        $pdf = Pdf::loadView('pdf.pagos', compact('pagos'));
+
+        return $pdf->download('reporte_pagos.pdf');
     }
 }
