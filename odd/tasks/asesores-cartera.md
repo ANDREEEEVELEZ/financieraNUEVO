@@ -1,0 +1,86 @@
+# Asesores y cartera
+
+Rama: `feat/asesores-cartera`, creada desde `feat/schema-baseline` en `4f3f114`
+(P1 revisado, sobre P0 `45c7e72`). La integración en `desarrollo` es una decisión
+posterior, no parte de esta rebanada. Entrega: cadena local autorizada; sin push,
+PR ni merge. Runner: Pest sobre MySQL `financiera_pruebas`. Backlog: `R1.1`.
+
+> `odd/tasks/core-baseline-integration.md` es historial de la migración, no el
+> documento activo. Esta es la primera rebanada del flujo nuevo.
+
+## Pack de contexto
+
+```text
+Leer:
+  docs/prd/cartera.md §5 CU-1 y §7 fila R1.1
+  docs/backlog/cartera.md
+  docs/dominio/cartera.md §2–§5
+  docs/dominio/acceso.md §1, §2, §6
+  app/Models/Asesor.php, app/Models/Grupo.php, app/Models/Cliente.php
+  app/Filament/Dashboard/Resources/AsesorResource.php (si existe)
+
+No leer:
+  docs/dominio/mora.md, cuota.md, pago.md, caja.md
+  docs/adr/0003, 0004, 0005, 0008, 0009
+  app/Services/* de cobranza y préstamos
+  tests de mora y pagos
+
+Decisiones:
+  ADR 0002 — zonas; el servicio de lectura va en app/Aplicacion/Cartera
+  ADR 0004 — ciclo y elegibilidad quedan fuera de esta rebanada
+  AGENTS.md — una rebanada, un en_curso, estado en el mismo commit
+  ADR 0007 — dueño actual y origen; la cartera se mide por asesor_id
+  INV-CAR-1..12 — docs/dominio/cartera.md
+  INV-ACC-* — docs/dominio/acceso.md
+
+Estado:
+  rama: feat/asesores-cartera desde 4f3f114
+  código: sin implementar
+  siguiente: T1 — revisar índices y consulta base
+
+Handoff:
+  (sin sesiones previas en el flujo nuevo)
+```
+
+## Specs
+
+- **S1 — Panel de asesores.** Propuesta aceptada: «primera rebanada = panel/lista
+  de asesores con su cartera y clientes». Aceptación: una pantalla real, con
+  datos reales tras `migrate:fresh --seed`, que liste asesores con su código,
+  estado, cantidad de grupos actuales e integrantes actuales.
+- **S2 — Alcance por rol.** «Un JC ve todos los asesores, su número de grupos,
+  integrantes y estado; un asesor ve sólo lo propio». Aceptación: el asesor no
+  ve filas ajenas; el acceso directo por URL a otro asesor responde 403 o 404.
+- **S3 — Sin datos personales en listado.** Regla de `docs/dominio/acceso.md` §6.
+  Aceptación: el listado no muestra DNI, celular ni correo; la ficha sí, con
+  permiso.
+- **S4 — Rendimiento.** Aceptación: la pantalla no ejecuta una consulta por fila;
+  el número de consultas no crece con la cantidad de asesores.
+- **S5 — Autorización en el servicio.** Aceptación: la consulta usada por la
+  pantalla falla cerrado (vacío) sin rol autorizado o sin asesor asociado, y ese
+  comportamiento se prueba sin pasar por Filament.
+
+## Tasks
+
+| Task | Specs | Ruta | Resultado esperado |
+|---|---|---|---|
+| T1 — Índices y consulta base | S1, S4 | inline | Revisar índices de `asesores`, `grupos`, `grupo_cliente`; sin migración nueva salvo que falte un índice de `where`/`orderBy` |
+| T2 — Servicio de lectura | S1, S2, S5 | inline | Consulta con agregados en `app/Aplicacion/Cartera`, reutilizando `visiblePorUsuario()`; sin N+1 |
+| T3 — Pantalla | S1, S2, S3 | inline | Table de Filament con columnas tipadas, filtros por estado y búsqueda por nombre/código |
+| T4 — Tests | S2, S3, S4, S5 | inline | Scope fail-closed, 403/404 por URL, ausencia de datos personales, consultas acotadas |
+| T5 — Cierre | todas | inline | Pint, focused, suite completa, doc y commit convencional |
+
+## Evidencia
+
+`Risk: item 2` (autorización y alcance de fila). High-risk: la rebanada define
+quién ve qué en la cartera.
+
+## Log
+
+- L1 — 2026-11-18, usuario: «Realiza el adr, dominio, backlog y rebanada
+  (feature de cada backlog), saber que sigue en el plan». Se entregan ADR 0002,
+  `docs/dominio/`, `docs/product-backlog.md` y este documento.
+- L2 — 2026-11-18: el trabajo previo de cartera (151 archivos en el índice) se
+  trata como cantera. Esta rebanada no reconstruye el prefijo P2 ni reintenta su
+  commit; toma de allí la consulta, la política y los tests que ya existen y los
+  usa con el esquema aprobado.
