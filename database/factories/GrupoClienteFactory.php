@@ -1,10 +1,11 @@
 <?php
 
 namespace Database\Factories;
-use App\Models\GrupoCliente;
-use App\Models\Grupo;
-use App\Models\Cliente;
 
+use App\Enums\EstadoRegistro;
+use App\Models\Cliente;
+use App\Models\Grupo;
+use App\Models\GrupoCliente;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -12,19 +13,15 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class GrupoClienteFactory extends Factory
 {
-    /**
-     * Define the model's default state.
-     *
-     * @return array<string, mixed>
-     */
     public function definition(): array
     {
         return [
-             'grupo_id' => Grupo::factory(),
+            'grupo_id' => Grupo::factory(),
             'cliente_id' => Cliente::factory(),
+            'rol' => $this->faker->randomElement([GrupoCliente::ROL_MIEMBRO, GrupoCliente::ROL_LIDER]),
             'fecha_ingreso' => now()->toDateString(),
-            'rol' => $this->faker->randomElement(['miembro', 'lider']),
-            'estado_grupo_cliente' => $this->faker->randomElement(['activo', 'inactivo']),
+            'fecha_salida' => null,
+            'estado' => EstadoRegistro::Activo->value,
         ];
     }
 }

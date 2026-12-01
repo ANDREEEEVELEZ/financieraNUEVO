@@ -2,44 +2,80 @@
 
 namespace App\Filament\Dashboard\Resources\ClienteResource\Pages;
 
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource;
+use App\Services\ClienteService;
+use DomainException;
 use Filament\Actions;
+use Filament\Facades\Filament;
 use Filament\Resources\Pages\EditRecord;
-use App\Models\Persona;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 class EditCliente extends EditRecord
 {
-    public static string $resource = ClienteResource::class;
+    protected static string $resource = ClienteResource::class;
 
-    protected function mutateFormDataBeforeSave(array $data): array
+    protected function mutateFormDataBeforeFill(array $data): array
     {
-        // Actualizar persona
-        $this->record->persona->update($data['persona']);
-        unset($data['persona']);
-        // No modificar el estado_cliente aquí para permitir su cambio
+        $data['persona'] = $this->record->persona?->only([
+            'dni',
+            'nombre',
+            'apellidos',
+            'sexo',
+            'fecha_nacimiento',
+            'celular',
+            'correo',
+            'direccion',
+            'distrito',
+            'estado_civil',
+        ]) ?? [];
+
         return $data;
     }
 
-    protected function fillForm(): void
+    protected function handleRecordUpdate(Model $record, array $data): Model
     {
-        $this->form->fill(array_merge(
-            $this->record->toArray(),
-            ['persona' => $this->record->persona->toArray()]
-        ));
+        try {
+            return app(ClienteService::class)->update($record, $data, Filament::auth()->user());
+        } catch (DomainException $exception) {
+            throw ValidationException::withMessages(['data.asesor_id' => $exception->getMessage()]);
+        }
     }
 
     protected function getHeaderActions(): array
     {
         return [
-            Actions\DeleteAction::make()
-            ->icon('heroicon-o-trash')
-                ->action(function () {
-                    // En lugar de eliminar, cambiar el estado a inactivo
-                    $this->record->estado_cliente = 'Inactivo';
-                    $this->record->save();
+            Actions\Action::make('activar')
+                ->label('Activar')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Inactivo)
+                ->requiresConfirmation()
+                ->modalHeading('¿Activar cliente?')
+                ->modalSubmitActionLabel('Sí, activar')
+                ->action(function (): void {
+                    Gate::authorize('update', $this->record);
 
-                    $this->redirect($this->getResource()::getUrl('index'));
-                })
+                    $this->record->update(['estado' => EstadoRegistro::Activo]);
+                }),
+            Actions\Action::make('inactivar')
+                ->label('Inactivar')
+                ->icon('heroicon-o-x-circle')
+                ->color('danger')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Activo)
+                ->requiresConfirmation()
+                ->modalHeading('¿Inactivar cliente?')
+                ->modalDescription('El cliente quedará inactivo y su historial se mantendrá en el sistema.')
+                ->modalSubmitActionLabel('Sí, inactivar')
+                ->action(function (): void {
+                    Gate::authorize('update', $this->record);
+
+                    $this->record->update(['estado' => EstadoRegistro::Inactivo]);
+
+                    $this->redirect(static::getResource()::getUrl('index'));
+                }),
         ];
     }
 

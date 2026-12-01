@@ -1,92 +1,97 @@
 <?php
 
-
 namespace App\Models;
 
+use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
-
-
-class Cliente extends Model
+class Cliente extends DomainModel
 {
-    use HasFactory;
-
-
     protected $table = 'clientes';
-
 
     protected $fillable = [
         'persona_id',
+        'asesor_id',
         'infocorp',
         'ciclo',
         'condicion_vivienda',
         'actividad',
         'condicion_personal',
-        'estado_cliente',
-        'asesor_id', // Relación con Asesor
+        'estado',
     ];
 
-
-    /**
-     * Relación uno a uno (o uno a muchos) con Persona.
-     */
-    public function persona()
+    protected function casts(): array
     {
-        return $this->belongsTo(Persona::class);
+        return [
+            'persona_id' => 'integer',
+            'asesor_id' => 'integer',
+            'estado' => EstadoRegistro::class,
+        ];
     }
 
+    public function persona(): BelongsTo
+    {
+        return $this->belongsTo(Persona::class, 'persona_id');
+    }
+
+    public function asesor(): BelongsTo
+    {
+        return $this->belongsTo(Asesor::class, 'asesor_id');
+    }
 
     /**
-     * Relación muchos a muchos con Grupo a través de la tabla pivote grupo_cliente.
+     * Every membership row, including former groups.
      */
-    public function grupos()
+    public function grupos(): BelongsToMany
     {
         return $this->belongsToMany(Grupo::class, 'grupo_cliente', 'cliente_id', 'grupo_id')
+            ->withPivot(['rol', 'fecha_ingreso', 'fecha_salida', 'estado'])
             ->withTimestamps();
     }
-    public function asesor()
+
+    public function gruposActuales(): BelongsToMany
     {
-        return $this->belongsTo(Asesor::class);
+        return $this->grupos()->wherePivotNull('fecha_salida');
     }
 
+    public function gruposAnteriores(): BelongsToMany
+    {
+        return $this->grupos()->wherePivotNotNull('fecha_salida');
+    }
 
-    /**
-     * Verifica si el cliente ya pertenece a un grupo activo
-     */
     public function tieneGrupoActivo(): bool
     {
-        return $this->grupos()
-            ->where('estado_grupo', 'Activo')
+        return $this->gruposActuales()
+            ->where('grupos.estado', EstadoRegistro::Activo->value)
             ->exists();
     }
 
-
-    /**
-     * Obtiene el grupo activo del cliente
-     */
-    public function getGrupoActivoAttribute()
+    public function getGrupoActivoAttribute(): ?Grupo
     {
-        return $this->grupos()
-            ->where('estado_grupo', 'Activo')
+        return $this->gruposActuales()
+            ->where('grupos.estado', EstadoRegistro::Activo->value)
             ->first();
     }
 
-
     /**
-     * Scope para filtrar clientes visibles según el rol del usuario.
+     * Scope the cartera for the authenticated user. Unknown roles fail closed.
      */
-    public function scopeVisiblePorUsuario($query, $user)
+    public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
     {
         if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-            if ($asesor) {
-                return $query->where('asesor_id', $asesor->id);
-            }
-        } elseif ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-            return $query; // Mostrar todos los clientes
+            $asesorId = Asesor::query()->where('user_id', $user->id)->value('id');
+
+            return $asesorId
+                ? $query->where('clientes.asesor_id', $asesorId)
+                : $query->whereRaw('1 = 0');
         }
 
-        return $query->whereRaw('1 = 0'); // No mostrar nada si no aplica
+        if ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            return $query;
+        }
+
+        return $query->whereRaw('1 = 0');
     }
 }

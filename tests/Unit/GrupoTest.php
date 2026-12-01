@@ -1,53 +1,87 @@
 <?php
 
-use App\Models\Grupo;
+use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
+use App\Models\Grupo;
+use App\Models\GrupoCliente;
+use App\Models\User;
+use App\Services\GrupoMembershipService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 
 uses(Tests\TestCase::class, RefreshDatabase::class);
 
 describe('Modelo Grupo', function () {
-    it('Verifica si se puede crear un grupo', function () {
+    it('crea un grupo con el esquema aprobado', function () {
         $grupo = Grupo::factory()->create();
-        expect($grupo)->toBeInstanceOf(Grupo::class);
+
+        expect($grupo)->toBeInstanceOf(Grupo::class)
+            ->and($grupo->estado)->toBe(EstadoRegistro::Activo)
+            ->and(Schema::hasColumn('grupos', 'numero_integrantes'))->toBeFalse();
     });
 
-    it('Verifica si se puede relacionar clientes a un grupo', function () {
+    it('relaciona integrantes actuales y conserva su estado de membresia', function () {
+        $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
         $cliente = Cliente::factory()->create();
-        $grupo->clientes()->attach($cliente->id);
-        expect($grupo->clientes->first())->toBeInstanceOf(Cliente::class);
+
+        $membership = $service->addMember($grupo, $cliente);
+
+        expect($grupo->clientes()->where('clientes.id', $cliente->id)->exists())->toBeTrue()
+            ->and($membership->estado)->toBe(EstadoRegistro::Activo)
+            ->and($membership->fecha_ingreso)->not->toBeNull()
+            ->and($grupo->exIntegrantes()->count())->toBe(0);
     });
 
-    it('Debe cambiar el estado del grupo a inactivo si todos los integrantes activos pasan a inactivos', function () {
-        $grupo = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $clientes = Cliente::factory()->count(3)->create(['estado_cliente' => 'activo']);
-        $grupo->clientes()->attach($clientes->pluck('id')->toArray());
-        // Simular que todos los clientes pasan a inactivos
-        foreach ($clientes as $cliente) {
-            $cliente->estado_cliente = 'inactivo';
-            $cliente->save();
-        }
-        // Suponiendo que hay un método para actualizar el estado del grupo
-        if (method_exists($grupo, 'actualizarEstadoPorIntegrantes')) {
-            $grupo->actualizarEstadoPorIntegrantes();
-            $grupo->refresh();
-            expect($grupo->estado_grupo)->toBe('inactivo');
-        } else {
-            expect(true)->toBeTrue(); 
-        }
-    });
-
-    it('Debe actualizar automáticamente el número de integrantes activos del grupo', function () {
+    it('mueve al integrante al historial y desactiva el grupo vacio', function () {
+        $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
-        $clientes = Cliente::factory()->count(2)->create(['estado_cliente' => 'activo']);
-        $grupo->clientes()->attach($clientes->pluck('id')->toArray());
-        expect($grupo->getNumeroIntegrantesRealAttribute())->toBe(2);
-        // Inactivar un cliente
-        $clientes[0]->estado_cliente = 'inactivo';
-        $clientes[0]->save();
-        // El grupo sigue teniendo 2 relaciones, pero solo 1 activo
-        $activos = $grupo->clientes()->where('estado_cliente', 'activo')->count();
-        expect($activos)->toBe(1);
+        $cliente = Cliente::factory()->create();
+
+        $service->addMember($grupo, $cliente);
+        $membership = $service->removeMember($grupo, $cliente);
+
+        expect($grupo->clientes()->count())->toBe(0)
+            ->and($grupo->exIntegrantes()->where('clientes.id', $cliente->id)->exists())->toBeTrue()
+            ->and($grupo->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+            ->and($membership->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+            ->and($membership->fresh()->fecha_salida)->not->toBeNull()
+            ->and(GrupoCliente::query()->whereKey($membership->id)->exists())->toBeTrue();
+    });
+
+    it('deriva el numero de integrantes sin contador almacenado', function () {
+        $service = app(GrupoMembershipService::class);
+        $grupo = Grupo::factory()->create();
+        $clientes = Cliente::factory()->count(2)->create();
+
+        foreach ($clientes as $cliente) {
+            $service->addMember($grupo, $cliente);
+        }
+
+        expect($grupo->numero_integrantes_real)->toBe(2);
+
+        $service->removeMember($grupo, $clientes->first());
+
+        expect($grupo->numero_integrantes_real)->toBe(1);
+    });
+
+    it('rechaza remover al lider mientras queden integrantes', function () {
+        $service = app(GrupoMembershipService::class);
+        $grupo = Grupo::factory()->create();
+        $lider = Cliente::factory()->create();
+        $miembro = Cliente::factory()->create();
+
+        $service->addMember($grupo, $lider, null, GrupoCliente::ROL_LIDER);
+        $service->addMember($grupo, $miembro);
+
+        expect(fn () => $service->removeMember($grupo, $lider))
+            ->toThrow(DomainException::class, 'No se puede remover al líder grupal. Primero debe asignar un nuevo líder.');
+    });
+
+    it('cierra el scope de cartera para un usuario sin rol autorizado', function () {
+        Grupo::factory()->count(2)->create();
+        $user = User::factory()->create();
+
+        expect(Grupo::visiblePorUsuario($user)->count())->toBe(0);
     });
 });

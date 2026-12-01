@@ -2,11 +2,12 @@
 
 namespace App\Filament\Dashboard\Resources\GrupoResource\Pages;
 
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource;
-use Filament\Actions;
+use App\Services\GrupoMembershipService;
+use Filament\Facades\Filament;
 use Filament\Resources\Pages\CreateRecord;
-use Illuminate\Support\Arr;
-use App\Models\Cliente;
+use Illuminate\Validation\ValidationException;
 
 class CreateGrupo extends CreateRecord
 {
@@ -14,60 +15,35 @@ class CreateGrupo extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        // Si hay clientes seleccionados, actualiza el número de integrantes
-        if (isset($data['clientes'])) {
-            $data['numero_integrantes'] = is_array($data['clientes']) ? count($data['clientes']) : 0;
-        }
-        // Estado por defecto
-        $data['estado_grupo'] = $data['estado_grupo'] ?? 'Activo';
-        // Validar que el líder esté entre los clientes seleccionados
-        if (!empty($data['clientes']) && !in_array($data['lider_grupal'], $data['clientes'])) {
-            throw new \Exception('El líder grupal debe ser uno de los integrantes seleccionados.');
-        }
-        
-        $user = request()->user();
+        $user = Filament::auth()->user();
 
-        if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
+        if ($user?->hasRole('Asesor')) {
+            $asesorId = $user->asesor?->id;
 
-            if (!$asesor) {
-                throw new \Illuminate\Validation\ValidationException(
-                    \Illuminate\Support\Facades\Validator::make([], [
-                        'asesor_id' => 'El usuario autenticado no tiene un asesor asociado.',
-                    ])
-                );
+            if ($asesorId === null) {
+                throw ValidationException::withMessages([
+                    'asesor_id' => 'El usuario autenticado no tiene un asesor asociado.',
+                ]);
             }
 
-            $data['asesor_id'] = $asesor->id; // Asignar el ID del asesor desde la tabla `asesores`
+            $data['asesor_id'] = $asesorId;
         }
+
+        $data['estado'] = $data['estado'] ?? EstadoRegistro::Activo;
+        $data['fecha_registro'] = $data['fecha_registro'] ?? now()->toDateString();
 
         return $data;
     }
 
-    protected function afterCreate(): void
+    protected function handleRecordCreation(array $data): \Illuminate\Database\Eloquent\Model
     {
-        $clientes = $this->data['clientes'] ?? [];
-        $liderId = $this->data['lider_grupal'] ?? null;
-        if (!empty($clientes)) {
-            $syncData = [];
-            $fechaHoy = now()->toDateString();
-            foreach ($clientes as $clienteId) {
-                $syncData[$clienteId] = [
-                    'rol' => ($clienteId == $liderId) ? 'Líder Grupal' : 'Miembro',
-                    'fecha_ingreso' => $fechaHoy,
-                    'estado_grupo_cliente' => 'Activo',
-                    'fecha_salida' => null,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ];
-            }
-            $this->record->todosLosIntegrantes()->sync($syncData);
-        }
-        // Actualizar el número de integrantes en la tabla grupos
-        $this->record->numero_integrantes = count($clientes);
-        $this->record->save();
+        $members = $data['clientes'];
+        $leader = $data['lider_grupal'];
+        unset($data['clientes'], $data['lider_grupal']);
+
+        return app(GrupoMembershipService::class)->createGroup($data, $members, $leader);
     }
-    
+
     protected function getRedirectUrl(): string
     {
         return static::getResource()::getUrl('index');

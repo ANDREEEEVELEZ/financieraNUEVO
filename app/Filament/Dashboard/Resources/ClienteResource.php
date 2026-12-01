@@ -2,96 +2,134 @@
 
 namespace App\Filament\Dashboard\Resources;
 
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages;
+use App\Filament\Widgets\ClienteStatsWidget;
+use App\Models\Asesor;
 use App\Models\Cliente;
+use App\Models\Persona;
+use Filament\Facades\Filament;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use App\Filament\Widgets\ClienteStatsWidget;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Filament\Forms\Components\Tabs;
-use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Section;
+use Illuminate\Support\Facades\Gate;
 
 class ClienteResource extends Resource
 {
     protected static ?string $model = Cliente::class;
-  protected static ?string $navigationIcon = 'heroicon-o-user-plus';
 
-
+    protected static ?string $navigationIcon = 'heroicon-o-user-plus';
 
     public static function form(Form $form): Form
     {
         return $form
             ->schema([
-                Tabs::make('Cliente')
+                Forms\Components\Tabs::make('Cliente')
                     ->tabs([
-                        Tabs\Tab::make('Información Personal')->icon('heroicon-o-user')
+                        Forms\Components\Tabs\Tab::make('Información Personal')
+                            ->icon('heroicon-o-user')
                             ->schema([
-                                TextInput::make('persona.DNI')
+                                Forms\Components\TextInput::make('persona.dni')
                                     ->label('DNI')
                                     ->required()
                                     ->maxLength(8)
                                     ->minLength(8)
-                                    ->numeric()
-                                    ->prefixIcon('heroicon-o-identification')
                                     ->rule('regex:/^[0-9]{8}$/')
-                                    ->extraAttributes(['inputmode' => 'numeric', 'pattern' => '[0-9]*'])
-                                    ->mask('99999999')
-                                    ->disabled(fn ($livewire) => $livewire instanceof \Filament\Resources\Pages\EditRecord),
-                                TextInput::make('persona.nombre')->label('Nombre')->required()->prefixIcon('heroicon-o-user')->rule('regex:/^[\pL\s]+$/u')
-                                    ->disabled(fn ($livewire) => $livewire instanceof \Filament\Resources\Pages\EditRecord),
-                                TextInput::make('persona.apellidos')->label('Apellidos')->required()->prefixIcon('heroicon-o-user')->rule('regex:/^[\pL\s]+$/u')
-                                    ->disabled(fn ($livewire) => $livewire instanceof \Filament\Resources\Pages\EditRecord),
-                                Select::make('persona.sexo')->label('Sexo')->required()->prefixIcon('heroicon-o-adjustments-horizontal')->options([
-                                      'Femenino' => 'Femenino',
-                                    'Masculino' => 'Masculino',
-                                ])->native(false)
-                                    ->disabled(fn ($livewire) => $livewire instanceof \Filament\Resources\Pages\EditRecord),
-                                DatePicker::make('persona.fecha_nacimiento')->label('Fecha de Nacimiento')->required()->prefixIcon('heroicon-o-calendar')
-                                    ->disabled(fn ($livewire) => $livewire instanceof \Filament\Resources\Pages\EditRecord),
-                                TextInput::make('persona.celular')
+                                    ->prefixIcon('heroicon-o-identification')
+                                    ->unique(Persona::class, 'dni', ignorable: fn (?Cliente $record) => $record?->persona)
+                                    ->disabledOn('edit'),
+                                Forms\Components\TextInput::make('persona.nombre')
+                                    ->label('Nombre')
+                                    ->required()
+                                    ->maxLength(100)
+                                    ->rule('regex:/^[\pL\s]+$/u')
+                                    ->prefixIcon('heroicon-o-user')
+                                    ->disabledOn('edit'),
+                                Forms\Components\TextInput::make('persona.apellidos')
+                                    ->label('Apellidos')
+                                    ->required()
+                                    ->maxLength(150)
+                                    ->rule('regex:/^[\pL\s]+$/u')
+                                    ->prefixIcon('heroicon-o-user')
+                                    ->disabledOn('edit'),
+                                Forms\Components\Select::make('persona.sexo')
+                                    ->label('Sexo')
+                                    ->required()
+                                    ->options([
+                                        'Femenino' => 'Femenino',
+                                        'Masculino' => 'Masculino',
+                                    ])
+                                    ->native(false)
+                                    ->disabledOn('edit'),
+                                Forms\Components\DatePicker::make('persona.fecha_nacimiento')
+                                    ->label('Fecha de Nacimiento')
+                                    ->required()
+                                    ->prefixIcon('heroicon-o-calendar')
+                                    ->disabledOn('edit'),
+                                Forms\Components\TextInput::make('persona.celular')
                                     ->label('Celular')
+                                    ->required()
                                     ->maxLength(9)
                                     ->minLength(9)
-                                    ->numeric()
-                                    ->required()
-                                    ->prefixIcon('heroicon-o-phone')
                                     ->rule('regex:/^[0-9]{9}$/')
-                                    ->extraAttributes(['inputmode' => 'numeric', 'pattern' => '[0-9]*'])
-                                    ->mask('999999999'),
-                                TextInput::make('persona.correo')->label('Correo Electrónico')->email()->required()->prefixIcon('heroicon-o-envelope'),
-                                TextInput::make('persona.direccion')->label('Dirección')->required()->prefixIcon('heroicon-o-map-pin'),
-                                Select::make('persona.distrito')->label('Distrito')->prefixIcon('heroicon-o-map-pin')->options([
-
-                                    'Sullana' => 'Sullana',
-                                    'Bellavista ' => 'Bellavista',
-                                    'Ignacio Escudero' => 'Ignacio Escudero',
-                                    'Querecotillo' => 'Querecotillo',
-                                    'Marcavelica' => 'Marcavelica',
-                                    'Salitral' => 'Salitral',
-                                    'Lancones' => 'Lancones',
-                                    'Miguel Checa' => 'Miguel Checa',
-
-                                ])->native(false)->required(),
-                                Select::make('persona.estado_civil')->label('Estado Civil')->prefixIcon('heroicon-o-heart')->options([
-                                    'Soltero' => 'Soltero',
-                                    'Casado' => 'Casado',
-                                    'Divorciado' => 'Divorciado',
-                                    'Viudo' => 'Viudo',
-                                ])->native(false)->required(),
+                                    ->prefixIcon('heroicon-o-phone'),
+                                Forms\Components\TextInput::make('persona.correo')
+                                    ->label('Correo Electrónico')
+                                    ->email()
+                                    ->required()
+                                    ->maxLength(150)
+                                    ->prefixIcon('heroicon-o-envelope')
+                                    ->unique(Persona::class, 'correo', ignorable: fn (?Cliente $record) => $record?->persona),
+                                Forms\Components\TextInput::make('persona.direccion')
+                                    ->label('Dirección')
+                                    ->required()
+                                    ->maxLength(255)
+                                    ->prefixIcon('heroicon-o-map-pin'),
+                                Forms\Components\Select::make('persona.distrito')
+                                    ->label('Distrito')
+                                    ->required()
+                                    ->options([
+                                        'Sullana' => 'Sullana',
+                                        'Bellavista' => 'Bellavista',
+                                        'Ignacio Escudero' => 'Ignacio Escudero',
+                                        'Querecotillo' => 'Querecotillo',
+                                        'Marcavelica' => 'Marcavelica',
+                                        'Salitral' => 'Salitral',
+                                        'Lancones' => 'Lancones',
+                                        'Miguel Checa' => 'Miguel Checa',
+                                    ])
+                                    ->native(false),
+                                Forms\Components\Select::make('persona.estado_civil')
+                                    ->label('Estado Civil')
+                                    ->required()
+                                    ->options([
+                                        'Soltero' => 'Soltero',
+                                        'Casado' => 'Casado',
+                                        'Divorciado' => 'Divorciado',
+                                        'Viudo' => 'Viudo',
+                                    ])
+                                    ->native(false),
                             ])->columns(2),
-
-                        Tabs\Tab::make('Información Cliente')
+                        Forms\Components\Tabs\Tab::make('Información Cliente')
+                            ->icon('heroicon-o-clipboard-document')
                             ->schema([
-                                TextInput::make('infocorp')->label('Infocorp')->required()->prefixIcon('heroicon-o-document-magnifying-glass'),
-                                TextInput::make('ciclo')->label('Ciclo')->required() ->prefixIcon('heroicon-o-arrow-path-rounded-square'),
+                                Forms\Components\TextInput::make('infocorp')
+                                    ->label('Infocorp')
+                                    ->required()
+                                    ->maxLength(50)
+                                    ->prefixIcon('heroicon-o-document-magnifying-glass'),
+                                Forms\Components\TextInput::make('ciclo')
+                                    ->label('Ciclo')
+                                    ->required()
+                                    ->maxLength(50)
+                                    ->prefixIcon('heroicon-o-arrow-path-rounded-square'),
                                 Forms\Components\Select::make('condicion_vivienda')
+                                    ->label('Condición de Vivienda')
                                     ->options([
                                         'Propia' => 'Propia',
                                         'Alquilada' => 'Alquilada',
@@ -99,121 +137,97 @@ class ClienteResource extends Resource
                                     ])
                                     ->native(false)
                                     ->searchable()
-                                    ->label('Condición de Vivienda')
-                                    ->prefixIcon('heroicon-o-home-modern')
-                                    ->required(),
-                                TextInput::make('actividad')->label('Actividad')->required() ->prefixIcon('heroicon-o-briefcase'),
+                                    ->required()
+                                    ->prefixIcon('heroicon-o-home-modern'),
+                                Forms\Components\TextInput::make('actividad')
+                                    ->label('Actividad')
+                                    ->required()
+                                    ->maxLength(100)
+                                    ->prefixIcon('heroicon-o-briefcase'),
                                 Forms\Components\Select::make('condicion_personal')
+                                    ->label('Condición Personal')
                                     ->options([
                                         'Capacitado' => 'Capacitado',
                                         'Iletrado' => 'Iletrado',
-                                        'PEP ' => 'PEP',
+                                        'PEP' => 'PEP',
                                     ])
                                     ->native(false)
                                     ->searchable()
-                                    ->label('Condición Personal')
-                                    ->prefixIcon('heroicon-o-user-circle')
-                                    ->required(),
-                                Forms\Components\Select::make('estado_cliente')
-                                   ->prefixIcon('heroicon-o-check-circle')
-                                ->options([
-                                        'Activo' => 'Activo',
-                                        'Inactivo' => 'Inactivo',
-                                    ])
-                                    ->default('Activo')
-                                    ->disabled()
-                                    ->label('Estado Cliente')
-                                    ->required(),
+                                    ->required()
+                                    ->prefixIcon('heroicon-o-user-circle'),
                                 Forms\Components\Select::make('asesor_id')
                                     ->label('Asesor responsable')
-                                    ->options(function () {
-                                        return \App\Models\Asesor::where('estado_asesor', 'Activo')
-                                            ->with('persona')
-                                            ->get()
-                                            ->mapWithKeys(function ($asesor) {
-                                                return [$asesor->id => $asesor->persona->nombre . ' ' . $asesor->persona->apellidos];
-                                            });
-                                    })
+                                    ->options(fn (): array => self::asesorOptions())
                                     ->searchable()
-                                    ->required(fn () => \Illuminate\Support\Facades\Auth::check() && \Illuminate\Support\Facades\Auth::user()->hasAnyRole(['super_admin', 'Jefe de operaciones']))
-                                    ->visible(fn () => \Illuminate\Support\Facades\Auth::check() && \Illuminate\Support\Facades\Auth::user()->hasAnyRole(['super_admin', 'Jefe de operaciones']))
+                                    ->preload()
+                                    ->exists(table: Asesor::class, column: 'id', modifyRuleUsing: fn (\Illuminate\Validation\Rules\Exists $rule) => $rule->where('estado', EstadoRegistro::Activo->value))
+                                    ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
+                                    ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
                                     ->helperText('Seleccione el asesor responsable para este cliente.')
                                     ->prefixIcon('heroicon-o-user-group'),
                             ])->columns(2),
-                    ])
+                    ]),
             ]);
     }
 
     public static function table(Table $table): Table
     {
         $columns = [
-            Tables\Columns\TextColumn::make('persona.DNI')->label('DNI')->sortable()->searchable(),
-            Tables\Columns\TextColumn::make('persona.nombre')->label('Nombre')->sortable()->searchable(),
-            Tables\Columns\TextColumn::make('persona.apellidos')->label('Apellidos')->sortable()->searchable(),
-            Tables\Columns\TextColumn::make('persona.celular')->label('Celular'),
-            Tables\Columns\TextColumn::make('infocorp')->label('Infocorp'),
-            Tables\Columns\TextColumn::make('ciclo')->label('Ciclo'),
-            Tables\Columns\TextColumn::make('condicion_vivienda')->label('Condición de Vivienda'),
-            Tables\Columns\TextColumn::make('actividad')->label('Actividad'),
-            Tables\Columns\TextColumn::make('condicion_personal')->label('Condición Personal'),
-            Tables\Columns\TextColumn::make('estado_cliente')
+            Tables\Columns\TextColumn::make('persona.dni')
+                ->label('DNI')
+                ->sortable()
+                ->searchable(),
+            Tables\Columns\TextColumn::make('persona.nombre')
+                ->label('Nombre')
+                ->sortable()
+                ->searchable(),
+            Tables\Columns\TextColumn::make('persona.apellidos')
+                ->label('Apellidos')
+                ->sortable()
+                ->searchable(),
+            Tables\Columns\TextColumn::make('persona.celular')
+                ->label('Celular'),
+            Tables\Columns\TextColumn::make('infocorp')
+                ->label('Infocorp'),
+            Tables\Columns\TextColumn::make('ciclo')
+                ->label('Ciclo'),
+            Tables\Columns\TextColumn::make('condicion_vivienda')
+                ->label('Condición de Vivienda'),
+            Tables\Columns\TextColumn::make('actividad')
+                ->label('Actividad'),
+            Tables\Columns\TextColumn::make('condicion_personal')
+                ->label('Condición Personal'),
+            Tables\Columns\TextColumn::make('estado')
                 ->label('Estado')
                 ->badge()
-                ->color(fn (string $state): string => match ($state) {
-                    'Activo' => 'success',
-                    'Inactivo' => 'danger',
-                    default => 'warning',
-                }),
-            Tables\Columns\TextColumn::make('grupos')
+                ->formatStateUsing(fn (EstadoRegistro $state): string => $state->label())
+                ->color(fn (EstadoRegistro $state): string => $state->isActive() ? 'success' : 'danger'),
+            Tables\Columns\TextColumn::make('grupos_actuales')
                 ->label('Grupos Pertenecientes')
-                ->formatStateUsing(fn ($record) => $record->grupos->pluck('nombre_grupo')->implode(' - ') ?: '-')
-                ->searchable(false),
+                ->getStateUsing(fn (Cliente $record): string => $record->gruposActuales()->pluck('nombre')->implode(' - ') ?: '-'),
         ];
 
-        // Agregar columna de asesor solo para roles administrativos al final
-        if (\Illuminate\Support\Facades\Auth::check() && \Illuminate\Support\Facades\Auth::user()->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+        if (self::userHasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
             $columns[] = Tables\Columns\TextColumn::make('asesor.persona.nombre')
                 ->label('Asesor')
-                ->formatStateUsing(fn ($record) =>
-                    $record->asesor ? ($record->asesor->persona->nombre . ' ' . $record->asesor->persona->apellidos) : '-'
-                )
+                ->formatStateUsing(fn (Cliente $record): string => $record->asesor
+                    ? $record->asesor->persona->nombre.' '.$record->asesor->persona->apellidos
+                    : '-')
                 ->sortable()
                 ->searchable();
         }
 
-        return $table->columns($columns)
+        return $table
+            ->columns($columns)
             ->filters([
-                // Filtro de estado existente
-                Tables\Filters\SelectFilter::make('estado_cliente')
-                    ->options([
-                        'Activo' => 'Activos',
-                        'Inactivo' => 'Inactivos',
-                    ])
+                Tables\Filters\SelectFilter::make('estado')
                     ->label('Estado')
-                    ->default('Activo')
-                    ->query(function (Builder $query, array $data): Builder {
-                        return $query->when($data['value'], function (Builder $query, string $value): Builder {
-                            return $query->where('estado_cliente', $value);
-                        });
-                    }),
-                // Filtro de asesor solo para super_admin y jefes
+                    ->options(EstadoRegistro::class)
+                    ->default(EstadoRegistro::Activo->value),
                 Tables\Filters\SelectFilter::make('asesor_id')
                     ->label('Nombre de Asesor')
-                    ->options(function () {
-                        return \App\Models\Asesor::where('estado_asesor', 'Activo')
-                            ->with('persona')
-                            ->get()
-                            ->mapWithKeys(function ($asesor) {
-                                return [$asesor->id => $asesor->persona->nombre . ' ' . $asesor->persona->apellidos];
-                            });
-                    })
-                    ->visible(fn () => \Illuminate\Support\Facades\Auth::check() && \Illuminate\Support\Facades\Auth::user()->hasAnyRole(['super_admin', 'Jefe de operaciones']))
-                    ->query(function (Builder $query, array $data): Builder {
-                        return $query->when($data['value'], function (Builder $query, $value) {
-                            return $query->where('asesor_id', $value);
-                        });
-                    }),
-                // Filtro de grupo (con grupo/sin grupo) visible para todos
+                    ->options(fn (): array => self::asesorOptions())
+                    ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])),
                 Tables\Filters\SelectFilter::make('grupo')
                     ->label('Grupo')
                     ->options([
@@ -221,131 +235,125 @@ class ClienteResource extends Resource
                         'sin_grupo' => 'Sin grupo',
                     ])
                     ->query(function (Builder $query, array $data): Builder {
-                        if ($data['value'] === 'con_grupo') {
-                            // Clientes que tienen al menos un grupo activo
-                            return $query->whereHas('grupos', function ($q) {
-                                $q->where('estado_grupo', 'Activo');
-                            });
-                        } elseif ($data['value'] === 'sin_grupo') {
-                            // Clientes que no tienen ningún grupo activo
-                            return $query->whereDoesntHave('grupos', function ($q) {
-                                $q->where('estado_grupo', 'Activo');
-                            });
-                        }
-                        return $query;
+                        return match ($data['value'] ?? null) {
+                            'con_grupo' => $query->whereHas('gruposActuales', fn (Builder $grupos): Builder => $grupos
+                                ->where('grupos.estado', EstadoRegistro::Activo->value)),
+                            'sin_grupo' => $query->whereDoesntHave('gruposActuales', fn (Builder $grupos): Builder => $grupos
+                                ->where('grupos.estado', EstadoRegistro::Activo->value)),
+                            default => $query,
+                        };
                     }),
             ])
             ->actions([
-                Tables\Actions\EditAction::make()->icon('heroicon-o-pencil-square'),
+                Tables\Actions\EditAction::make()
+                    ->icon('heroicon-o-pencil-square'),
                 Tables\Actions\Action::make('activar')
                     ->label('Activar')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->visible(fn ($record) => $record->estado_cliente === 'Inactivo')
-                    ->action(function ($record) {
-                        $record->estado_cliente = 'Activo';
-                        $record->save();
-                    })
+                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Inactivo)
                     ->requiresConfirmation()
                     ->modalHeading('¿Activar cliente?')
                     ->modalDescription('¿Estás seguro de que quieres activar este cliente?')
                     ->modalSubmitActionLabel('Sí, activar')
-                    ->modalCancelActionLabel('No, cancelar'),
+                    ->modalCancelActionLabel('No, cancelar')
+                    ->action(function (Cliente $record): void {
+                        Gate::authorize('update', $record);
+
+                        $record->update(['estado' => EstadoRegistro::Activo]);
+                    }),
+                Tables\Actions\Action::make('inactivar')
+                    ->label('Inactivar')
+                    ->icon('heroicon-o-x-circle')
+                    ->color('danger')
+                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Activo)
+                    ->requiresConfirmation()
+                    ->modalHeading('¿Inactivar cliente?')
+                    ->modalDescription('El cliente quedará inactivo y su historial se mantendrá en el sistema.')
+                    ->modalSubmitActionLabel('Sí, inactivar')
+                    ->modalCancelActionLabel('No, cancelar')
+                    ->action(function (Cliente $record): void {
+                        Gate::authorize('update', $record);
+
+                        $record->update(['estado' => EstadoRegistro::Inactivo]);
+                    }),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make()
-                        ->label('Desactivar Seleccionados')
-                        ->modalHeading('Desactivar Clientes Seleccionados')
-                        ->modalDescription('¿Estás seguro de que quieres desactivar los clientes seleccionados? Se deshabilitará su acceso al sistema.')
-                        ->modalSubmitActionLabel('Sí, desactivar')
-                        ->action(function ($records) {
+                    Tables\Actions\BulkAction::make('inactivar')
+                        ->label('Inactivar seleccionados')
+                        ->icon('heroicon-o-x-circle')
+                        ->color('danger')
+                        ->requiresConfirmation()
+                        ->modalHeading('Inactivar Clientes Seleccionados')
+                        ->modalSubmitActionLabel('Sí, inactivar')
+                        ->action(function ($records): void {
                             $count = 0;
-                            $inactivos = 0;
-                            $records->each(function ($record) use (&$count, &$inactivos) {
-                                if ($record->estado_cliente === 'Activo') {
-                                    $record->update(['estado_cliente' => 'Inactivo']);
-                                    $count++;
-                                } else {
-                                    $inactivos++;
-                                }
-                            });
 
-                            if ($count > 0) {
-                                \Filament\Notifications\Notification::make()
-                                    ->success()
-                                    ->title('Clientes Desactivados')
-                                    ->body("Se han desactivado $count clientes exitosamente." . ($inactivos > 0 ? " $inactivos ya estaban inactivos." : ""))
-                                    ->send();
-                            } elseif ($inactivos > 0) {
-                                \Filament\Notifications\Notification::make()
-                                    ->warning()
-                                    ->title('Sin cambios')
-                                    ->body("Los clientes seleccionados ya están inactivos.")
-                                    ->send();
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+
+                                if ($record->estado !== EstadoRegistro::Activo) {
+                                    continue;
+                                }
+
+                                $record->update(['estado' => EstadoRegistro::Inactivo]);
+                                $count++;
                             }
-                        }),
-                    Tables\Actions\BulkAction::make('activarSeleccionados')
-                        ->label('Activar Seleccionados')
+
+                            Notification::make()
+                                ->success()
+                                ->title($count > 0 ? 'Clientes inactivados' : 'Sin cambios')
+                                ->send();
+                        })
+                        ->deselectRecordsAfterCompletion(),
+                    Tables\Actions\BulkAction::make('activar')
+                        ->label('Activar seleccionados')
                         ->icon('heroicon-o-check-circle')
                         ->color('success')
                         ->requiresConfirmation()
                         ->modalHeading('Activar Clientes Seleccionados')
-                        ->modalDescription('¿Estás seguro de que quieres activar los clientes seleccionados?')
                         ->modalSubmitActionLabel('Sí, activar')
-                        ->action(function ($records) {
+                        ->action(function ($records): void {
                             $count = 0;
-                            $activos = 0;
-                            $records->each(function ($record) use (&$count, &$activos) {
-                                if ($record->estado_cliente === 'Inactivo') {
-                                    $record->update(['estado_cliente' => 'Activo']);
-                                    $count++;
-                                } else {
-                                    $activos++;
-                                }
-                            });
 
-                            if ($count > 0) {
-                                \Filament\Notifications\Notification::make()
-                                    ->success()
-                                    ->title('Clientes Activados')
-                                    ->body("Se han activado $count clientes exitosamente." . ($activos > 0 ? " $activos ya estaban activos." : ""))
-                                    ->send();
-                            } elseif ($activos > 0) {
-                                \Filament\Notifications\Notification::make()
-                                    ->warning()
-                                    ->title('Sin cambios')
-                                    ->body("Los clientes seleccionados ya están activos.")
-                                    ->send();
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+
+                                if ($record->estado !== EstadoRegistro::Inactivo) {
+                                    continue;
+                                }
+
+                                $record->update(['estado' => EstadoRegistro::Activo]);
+                                $count++;
                             }
+
+                            Notification::make()
+                                ->success()
+                                ->title($count > 0 ? 'Clientes activados' : 'Sin cambios')
+                                ->send();
                         })
                         ->deselectRecordsAfterCompletion(),
-                        // ->hidden(fn ($records) => !$records || !$records->contains('estado_cliente', 'Inactivo')), // Removido para permitir siempre la reactivación
                 ]),
             ]);
     }
 
-
     public static function getEloquentQuery(): Builder
     {
-        $user = request()->user();
+        $user = Filament::auth()->user();
 
-        $query = parent::getEloquentQuery();
-
-        if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-
-            if ($asesor) {
-                $query->where('asesor_id', $asesor->id); // Filtrar registros por el ID del asesor correspondiente
-            }
+        if ($user === null) {
+            return parent::getEloquentQuery()->whereRaw('1 = 0');
         }
 
-        return $query;
+        return parent::getEloquentQuery()->visiblePorUsuario($user);
     }
 
     public static function getGlobalSearchResultTitle(Model $record): string
     {
-        return $record->persona->nombre . ' ' . $record->persona->apellidos;
+        return $record->persona
+            ? trim($record->persona->nombre.' '.$record->persona->apellidos)
+            : 'Cliente #'.$record->getKey();
     }
 
     public static function getWidgets(): array
@@ -367,5 +375,24 @@ class ClienteResource extends Resource
             'create' => Pages\CreateCliente::route('/create'),
             'edit' => Pages\EditCliente::route('/{record}/edit'),
         ];
+    }
+
+    public static function asesorOptions(): array
+    {
+        return Asesor::query()
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->with('persona')
+            ->get()
+            ->mapWithKeys(fn (Asesor $asesor): array => [
+                $asesor->id => $asesor->persona
+                    ? $asesor->persona->nombre.' '.$asesor->persona->apellidos
+                    : 'Asesor #'.$asesor->id,
+            ])
+            ->all();
+    }
+
+    private static function userHasAnyRole(array $roles): bool
+    {
+        return Filament::auth()->user()?->hasAnyRole($roles) ?? false;
     }
 }

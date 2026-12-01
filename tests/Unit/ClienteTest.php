@@ -1,56 +1,93 @@
 <?php
 
-use App\Models\Cliente;
-use App\Models\Persona;
+use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
+use App\Models\Cliente;
+use App\Models\Grupo;
+use App\Models\Persona;
+use App\Models\User;
+use App\Services\GrupoMembershipService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(Tests\TestCase::class, RefreshDatabase::class);
 
 describe('Modelo Cliente', function () {
-    it('Verifica si se puede crear un cliente y su relación con persona y asesor', function () {
+    it('crea un cliente con persona y asesor', function () {
         $cliente = Cliente::factory()->create();
-        expect($cliente)->toBeInstanceOf(Cliente::class);
-        expect($cliente->persona)->toBeInstanceOf(Persona::class);
-        expect($cliente->asesor)->toBeInstanceOf(Asesor::class);
+
+        expect($cliente)->toBeInstanceOf(Cliente::class)
+            ->and($cliente->persona)->toBeInstanceOf(Persona::class)
+            ->and($cliente->asesor)->toBeInstanceOf(Asesor::class)
+            ->and($cliente->estado)->toBe(EstadoRegistro::Activo);
     });
 
-    it('Verifica si se puede eliminar logicamente  un cliente', function () {
+    it('retira logicamente al eliminar y conserva la fila', function () {
         $cliente = Cliente::factory()->create();
-        $id=$cliente->id;
-        $cliente->delete();
-        expect(cliente::find($id))->toBeNull();
+        $id = $cliente->id;
+
+        expect($cliente->delete())->toBeTrue();
+
+        $retirado = Cliente::find($id);
+        expect($retirado)->not->toBeNull()
+            ->and($retirado->estado)->toBe(EstadoRegistro::Inactivo);
     });
 
-    it('Debe mostrar clientes inactivos en el listado pero no contarlos como activos', function () {
-        $activos = \App\Models\Cliente::factory()->count(3)->create(['estado_cliente' => 'activo']);
-        $inactivos = \App\Models\Cliente::factory()->count(2)->create(['estado_cliente' => 'inactivo']);
-        $clientes = \App\Models\Cliente::all();
-        $activosCount = $clientes->where('estado_cliente', 'activo')->count();
-        $inactivosCount = $clientes->where('estado_cliente', 'inactivo')->count();
-        expect($clientes->count())->toBe(5);
-        expect($activosCount)->toBe(3);
-        expect($inactivosCount)->toBe(2);
+    it('lista activos e inactivos sin ocultar el historial', function () {
+        Cliente::factory()->count(3)->create(['estado' => 'activo']);
+        Cliente::factory()->count(2)->create(['estado' => 'inactivo']);
+
+        $clientes = Cliente::all();
+
+        expect($clientes)->toHaveCount(5)
+            ->and($clientes->where('estado', EstadoRegistro::Activo))->toHaveCount(3)
+            ->and($clientes->where('estado', EstadoRegistro::Inactivo))->toHaveCount(2);
     });
 
-    it('Debe validar que un cliente no esté en más de un grupo activo', function () {
-        $cliente = \App\Models\Cliente::factory()->create();
-        $grupo1 = \App\Models\Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $grupo2 = \App\Models\Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $cliente->grupos()->attach($grupo1->id);
-        expect($cliente->tieneGrupoActivo())->toBeTrue();
-        $cliente->grupos()->attach($grupo2->id);
-        // Suponiendo que la lógica de negocio impide la doble asignación, el método debe seguir devolviendo true
-        expect($cliente->grupos()->where('estado_grupo', 'Activo')->count())->toBeGreaterThan(1);
+    it('detecta el grupo activo del cliente', function () {
+        $service = app(GrupoMembershipService::class);
+        $cliente = Cliente::factory()->create();
+        $grupo = Grupo::factory()->create();
+
+        $service->addMember($grupo, $cliente);
+
+        expect($cliente->tieneGrupoActivo())->toBeTrue()
+            ->and($cliente->grupo_activo?->id)->toBe($grupo->id);
     });
 
-    it('Debe permitir ver el historial de grupos de un cliente', function () {
-        $cliente = \App\Models\Cliente::factory()->create();
-        $grupo1 = \App\Models\Grupo::factory()->create();
-        $grupo2 = \App\Models\Grupo::factory()->create();
-        $cliente->grupos()->attach([$grupo1->id, $grupo2->id]);
-        $historial = $cliente->grupos;
-        expect($historial->count())->toBe(2);
-        expect($historial->first())->toBeInstanceOf(\App\Models\Grupo::class);
+    it('rechaza pertenecer a dos grupos activos', function () {
+        $service = app(GrupoMembershipService::class);
+        $cliente = Cliente::factory()->create();
+        $grupo = Grupo::factory()->create();
+        $otroGrupo = Grupo::factory()->create();
+
+        $service->addMember($grupo, $cliente);
+
+        expect(fn () => $service->addMember($otroGrupo, $cliente))
+            ->toThrow(DomainException::class, 'El cliente ya pertenece a un grupo activo.');
+    });
+
+    it('distingue grupos actuales de grupos anteriores', function () {
+        $service = app(GrupoMembershipService::class);
+        $cliente = Cliente::factory()->create();
+        $primerGrupo = Grupo::factory()->create();
+        $segundoGrupo = Grupo::factory()->create();
+
+        $service->addMember($primerGrupo, $cliente);
+        $service->removeMember($primerGrupo, $cliente);
+        $service->addMember($segundoGrupo, $cliente);
+
+        $cliente->refresh();
+
+        expect($cliente->grupos()->count())->toBe(2)
+            ->and($cliente->gruposActuales()->count())->toBe(1)
+            ->and($cliente->gruposAnteriores()->count())->toBe(1)
+            ->and($cliente->gruposActuales()->first()->id)->toBe($segundoGrupo->id);
+    });
+
+    it('cierra el scope de cartera para un usuario sin rol autorizado', function () {
+        Cliente::factory()->count(2)->create();
+        $user = User::factory()->create();
+
+        expect(Cliente::visiblePorUsuario($user)->count())->toBe(0);
     });
 });

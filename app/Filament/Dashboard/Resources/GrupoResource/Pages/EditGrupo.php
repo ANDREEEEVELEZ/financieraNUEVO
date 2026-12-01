@@ -1,302 +1,308 @@
 <?php
 
-
 namespace App\Filament\Dashboard\Resources\GrupoResource\Pages;
 
-
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource;
-use Filament\Actions;
-use Filament\Resources\Pages\EditRecord;
-use Illuminate\Support\Arr;
 use App\Models\Cliente;
-
+use App\Models\Grupo;
+use App\Models\GrupoCliente;
+use App\Services\GrupoMembershipService;
+use DomainException;
+use Filament\Actions;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
+use Filament\Resources\Pages\EditRecord;
+use Illuminate\Support\Facades\Gate;
 
 class EditGrupo extends EditRecord
 {
     protected static string $resource = GrupoResource::class;
-    
-    protected bool $skipAfterSave = false;
-
-
-    protected function getHeaderActions(): array
-    {
-        // Solo mostrar la acción de inactivar si el grupo está activo
-        if ($this->record->estado_grupo === 'Activo') {
-            return [
-                Actions\Action::make('inactivar')
-                    ->label('Inactivar Grupo')
-                    ->color('danger')
-                    ->requiresConfirmation()
-                    ->modalHeading('¿Inactivar Grupo?')
-                    ->modalDescription('Esta acción inactivará el grupo y todos sus integrantes. ¿Estás seguro?')
-                    ->action(function () {
-                        // Cambiar el estado del grupo
-                        $this->record->estado_grupo = 'Inactivo';
-                        $this->record->save();
-                        
-                        // Sincronizar el estado de todos los integrantes activos
-                        // SOLO cambiar estado, NO agregar fecha_salida (no son ex-integrantes)
-                        $integrantesActivos = $this->record->clientes()
-                            ->wherePivot('estado_grupo_cliente', 'Activo')
-                            ->pluck('clientes.id')
-                            ->toArray();
-                        
-                        if (!empty($integrantesActivos)) {
-                            $this->record->clientes()->updateExistingPivot(
-                                $integrantesActivos,
-                                [
-                                    'estado_grupo_cliente' => 'Inactivo',
-                                    'updated_at' => now()
-                                ]
-                            );
-                        }
-                        
-                        \Filament\Notifications\Notification::make()
-                            ->success()
-                            ->title('Grupo inactivado')
-                            ->body('El grupo y todos sus integrantes han sido inactivados exitosamente.')
-                            ->send();
-                        
-                        $this->redirect($this->getRedirectUrl());
-                    }),
-            ];
-        }
-        
-        // Los grupos inactivos no tienen acciones disponibles
-        return [];
-    }
-
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        // Procesar remoción de integrantes
-        if (!empty($data['remover_integrantes_form']) && !$this->record->tienePrestamosActivos()) {
-            $this->skipAfterSave = true;
-            try {
-                $clientesRemovidosNombres = [];
-                foreach ($data['remover_integrantes_form'] as $clienteId) {
-                    $cliente = \App\Models\Cliente::with('persona')->find($clienteId);
-                    if ($cliente) {
-                        $clientesRemovidosNombres[] = $cliente->persona->nombre . ' ' . $cliente->persona->apellidos;
-                        $this->record->removerCliente($clienteId);
-                    }
-                }
-                
-                if (!empty($clientesRemovidosNombres)) {
-                    \Filament\Notifications\Notification::make()
-                        ->success()
-                        ->title('Integrantes removidos exitosamente')
-                        ->body('Se removieron: ' . implode(', ', $clientesRemovidosNombres))
-                        ->send();
-                }
-                    
-            } catch (\Exception $e) {
-                \Filament\Notifications\Notification::make()
-                    ->danger()
-                    ->title('Error al remover integrantes')
-                    ->body($e->getMessage())
-                    ->send();
-            }
-            
-            // Limpiar el campo después de procesar
-            unset($data['remover_integrantes_form']);
+        $user = Filament::auth()->user();
+
+        if ($user?->hasRole('Asesor')) {
+            $data['asesor_id'] = $this->record->asesor_id;
+        } else {
+            $data['asesor_id'] ??= $this->record->asesor_id;
         }
 
-        // Procesar transferencia de integrante
-        if (!empty($data['cliente_transferir']) && !empty($data['grupo_destino_form']) && !$this->record->tienePrestamosActivos()) {
-            $this->skipAfterSave = true;
-            try {
-                $cliente = \App\Models\Cliente::with('persona')->find($data['cliente_transferir']);
-                $grupoDestino = \App\Models\Grupo::find($data['grupo_destino_form']);
-                
-                if ($cliente && $grupoDestino) {
-                    // Ejecutar la transferencia
-                    $this->record->transferirClienteAGrupo(
-                        $data['cliente_transferir'], 
-                        $data['grupo_destino_form'],
-                        now()->format('Y-m-d')
-                    );
-                    
-                    \Filament\Notifications\Notification::make()
-                        ->success()
-                        ->title('Integrante transferido exitosamente')
-                        ->body("El cliente {$cliente->persona->nombre} {$cliente->persona->apellidos} ha sido transferido al grupo {$grupoDestino->nombre_grupo}.")
-                        ->send();
-                        
-                    // Recargar la página para reflejar los cambios
-                    $this->redirect($this->getRedirectUrl());
-                    return $data;
-                }
-                    
-            } catch (\Exception $e) {
-                \Filament\Notifications\Notification::make()
-                    ->danger()
-                    ->title('Error al transferir integrante')
-                    ->body($e->getMessage())
-                    ->send();
-            }
-            
-            // Limpiar los campos después de procesar
-            unset($data['cliente_transferir'], $data['grupo_destino_form']);
-        }
-
-        // Si hay clientes seleccionados, actualiza el número de integrantes
-        if (isset($data['clientes'])) {
-            $data['numero_integrantes'] = is_array($data['clientes']) ? count($data['clientes']) : 0;
-        }
-        
-        // Estado por defecto
-        $data['estado_grupo'] = $data['estado_grupo'] ?? 'Activo';
-        
-        // Validar que el líder esté entre los clientes seleccionados
-        if (!empty($data['clientes']) && !empty($data['lider_grupal']) && !in_array($data['lider_grupal'], $data['clientes'])) {
-            throw new \Exception('El líder grupal debe ser uno de los integrantes seleccionados.');
-        }
-        
-        $user = request()->user();
-        if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-            if ($asesor) {
-                $data['asesor_id'] = $asesor->id;
-            }
-        }
         return $data;
     }
 
-
-    protected function afterSave(): void
+    protected function handleRecordUpdate(\Illuminate\Database\Eloquent\Model $record, array $data): \Illuminate\Database\Eloquent\Model
     {
-        // Si se procesaron transferencias o remociones, no ejecutar la sincronización automática
-        if ($this->skipAfterSave) {
-            return;
-        }
-        
-        $clientes = $this->data['clientes'] ?? [];
-        $liderId = $this->data['lider_grupal'] ?? null;
-        $fechaHoy = now()->toDateString();
-        $syncData = [];
-        
-        // Si no se especifica líder, mantener el líder actual si existe
-        if (!$liderId) {
-            $liderActual = $this->record->clientes()->wherePivot('rol', 'Líder Grupal')->first();
-            if ($liderActual && in_array($liderActual->id, $clientes)) {
-                $liderId = $liderActual->id;
-            }
-        }
-        
-        // Obtener todos los integrantes existentes (activos e inactivos)
-        $existingClientes = $this->record->todosLosIntegrantes()
-            ->withPivot(['fecha_ingreso', 'estado_grupo_cliente', 'rol', 'fecha_salida'])
-            ->get();
-        
-        // Procesar clientes existentes
-        foreach ($existingClientes as $cliente) {
-            if (in_array($cliente->id, $clientes)) {
-                // Cliente sigue en el grupo - mantener como activo
-                $syncData[$cliente->id] = [
-                    'rol' => ($cliente->id == $liderId) ? 'Líder Grupal' : 'Miembro',
-                    'fecha_ingreso' => $cliente->pivot->fecha_ingreso ?? $fechaHoy,
-                    'estado_grupo_cliente' => 'Activo',
-                    'fecha_salida' => null,
-                    'updated_at' => now()
-                ];
-            } else {
-                // Cliente ya no está en la selección - marcar como inactivo (ex-integrante)
-                $syncData[$cliente->id] = [
-                    'rol' => $cliente->pivot->rol,
-                    'fecha_ingreso' => $cliente->pivot->fecha_ingreso ?? $fechaHoy,
-                    'estado_grupo_cliente' => 'Inactivo',
-                    'fecha_salida' => $cliente->pivot->fecha_salida ?? $fechaHoy,
-                    'updated_at' => now()
-                ];
-            }
-        }
-        
-        // Agregar nuevos clientes que no estaban antes en el grupo
-        foreach ($clientes as $clienteId) {
-            if (!$existingClientes->contains('id', $clienteId)) {
-                $syncData[$clienteId] = [
-                    'rol' => ($clienteId == $liderId) ? 'Líder Grupal' : 'Miembro',
-                    'fecha_ingreso' => $fechaHoy,
-                    'estado_grupo_cliente' => 'Activo',
-                    'fecha_salida' => null,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ];
-            }
-        }
-        
-        // Si el grupo está inactivo, todos los integrantes deben estar inactivos
-        if ($this->record->estado_grupo === 'Inactivo') {
-            foreach ($syncData as &$pivotData) {
-                $pivotData['estado_grupo_cliente'] = 'Inactivo';
-                if ($pivotData['fecha_salida'] === null) {
-                    $pivotData['fecha_salida'] = $fechaHoy;
-                }
-                $pivotData['updated_at'] = now();
-            }
-            unset($pivotData);
-        }
-        
-        // Sincronizar con la tabla pivot
-        $this->record->todosLosIntegrantes()->sync($syncData);
-        
-        // Actualizar el número de integrantes activos
-        $numActivos = $this->record->clientes()->count();
-        $this->record->numero_integrantes = $numActivos;
-        
-        // Si no hay integrantes activos, poner el grupo como inactivo
-        if ($numActivos === 0 && $this->record->estado_grupo !== 'Inactivo') {
-            $this->record->estado_grupo = 'Inactivo';
-        }
-        
-        $this->record->save();
+        return app(GrupoMembershipService::class)->updateGroup($record, $data);
     }
 
-
-    protected function fillForm(): void
+    protected function getHeaderActions(): array
     {
-        // Llenar el formulario con todos los datos del grupo
-        $data = $this->record->toArray();
-        
-        // Obtener los IDs de los clientes activos del grupo
-        $data['clientes'] = $this->record->clientes()->pluck('clientes.id')->toArray();
-        
-        // Obtener el líder grupal
-        $lider = $this->record->clientes()->wherePivot('rol', 'Líder Grupal')->first();
-        if ($lider) {
-            $data['lider_grupal'] = $lider->id;
-        }
-        
-        $this->form->fill($data);
+        return [
+            Actions\Action::make('agregarIntegrante')
+                ->label('Agregar integrante')
+                ->icon('heroicon-o-user-plus')
+                ->color('success')
+                ->visible(fn (): bool => $this->canManageMembers())
+                ->form([
+                    Select::make('cliente_id')
+                        ->label('Cliente')
+                        ->options(fn (): array => $this->availableClients())
+                        ->searchable()
+                        ->required(),
+                    DatePicker::make('fecha_ingreso')
+                        ->label('Fecha de ingreso')
+                        ->default(now())
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    Gate::authorize('update', $this->record);
+
+                    try {
+                        app(GrupoMembershipService::class)->addMember(
+                            $this->record,
+                            Cliente::findOrFail($data['cliente_id']),
+                            $data['fecha_ingreso'],
+                        );
+                    } catch (DomainException $exception) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se pudo agregar al integrante')
+                            ->body($exception->getMessage())
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Integrante agregado')
+                        ->send();
+
+                    $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+                }),
+            Actions\Action::make('removerIntegrante')
+                ->label('Remover integrante')
+                ->icon('heroicon-o-user-minus')
+                ->color('danger')
+                ->visible(fn (): bool => $this->canManageMembers())
+                ->form([
+                    Select::make('cliente_id')
+                        ->label('Integrante')
+                        ->options(fn (): array => $this->integrantesOptions())
+                        ->live()
+                        ->searchable()
+                        ->required(),
+                    DatePicker::make('fecha_salida')
+                        ->label('Fecha de salida')
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($this->record->id, (array) $get('cliente_id')))
+                        ->default(now())
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    Gate::authorize('update', $this->record);
+
+                    try {
+                        app(GrupoMembershipService::class)->removeMember(
+                            $this->record,
+                            Cliente::findOrFail($data['cliente_id']),
+                            $data['fecha_salida'],
+                        );
+                    } catch (DomainException $exception) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se pudo remover al integrante')
+                            ->body($exception->getMessage())
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Integrante removido')
+                        ->body('La membresía se cerró y quedó en el historial del grupo.')
+                        ->send();
+
+                    $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+                }),
+            Actions\Action::make('transferirIntegrante')
+                ->label('Transferir integrante')
+                ->icon('heroicon-o-arrow-right-circle')
+                ->color('warning')
+                ->visible(fn (): bool => $this->canManageMembers())
+                ->form([
+                    Select::make('cliente_id')
+                        ->label('Integrante')
+                        ->options(fn (): array => $this->integrantesOptions())
+                        ->live()
+                        ->searchable()
+                        ->required(),
+                    Select::make('grupo_destino_id')
+                        ->label('Grupo destino')
+                        ->options(fn (): array => $this->gruposDestinoOptions())
+                        ->searchable()
+                        ->required(),
+                    DatePicker::make('fecha_salida')
+                        ->label('Fecha de transferencia')
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($this->record->id, (array) $get('cliente_id')))
+                        ->default(now())
+                        ->required(),
+                ])
+                ->action(function (array $data): void {
+                    Gate::authorize('update', $this->record);
+
+                    $destino = Grupo::findOrFail($data['grupo_destino_id']);
+                    Gate::authorize('update', $destino);
+
+                    try {
+                        app(GrupoMembershipService::class)->transferMember(
+                            $this->record,
+                            $destino,
+                            Cliente::findOrFail($data['cliente_id']),
+                            $data['fecha_salida'],
+                        );
+                    } catch (DomainException $exception) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se pudo transferir al integrante')
+                            ->body($exception->getMessage())
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Integrante transferido')
+                        ->body('La membresía anterior se cerró y se creó una nueva en el grupo destino.')
+                        ->send();
+
+                    $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+                }),
+            Actions\Action::make('activar')
+                ->label('Activar')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Inactivo)
+                ->requiresConfirmation()
+                ->modalHeading('¿Activar grupo?')
+                ->modalSubmitActionLabel('Sí, activar')
+                ->form(fn (): array => GrupoResource::activationForm($this->record))
+                ->action(function (array $data): void {
+                    Gate::authorize('update', $this->record);
+
+                    try {
+                        app(GrupoMembershipService::class)->activateGroup($this->record, $data['clientes'], $data['lider_grupal'], $data['fecha_ingreso']);
+                    } catch (DomainException $exception) {
+                        Notification::make()->danger()->title('No se puede activar el grupo')->body($exception->getMessage())->send();
+
+                        return;
+                    }
+                    Notification::make()->success()->title('Grupo activado')->send();
+                }),
+            Actions\Action::make('inactivar')
+                ->label('Inactivar grupo')
+                ->icon('heroicon-o-x-circle')
+                ->color('danger')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Activo)
+                ->requiresConfirmation()
+                ->modalHeading('¿Inactivar grupo?')
+                ->modalDescription('Se cerrarán las membresías actuales y el grupo quedará inactivo. El historial se conserva.')
+                ->modalSubmitActionLabel('Sí, inactivar')
+                ->action(function (): void {
+                    Gate::authorize('update', $this->record);
+
+                    try {
+                        app(GrupoMembershipService::class)->retireGroup($this->record);
+                    } catch (DomainException $exception) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se puede inactivar el grupo')
+                            ->body($exception->getMessage())
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Grupo inactivado')
+                        ->body('El grupo y sus membresías actuales fueron cerrados, conservando el historial.')
+                        ->send();
+
+                    $this->redirect(static::getResource()::getUrl('index'));
+                }),
+        ];
     }
-   
+
+    private function canManageMembers(): bool
+    {
+        return $this->record->estado === EstadoRegistro::Activo
+            && ! $this->record->tienePrestamosNoTerminados()
+            && (Filament::auth()->user()?->can('update', $this->record) ?? false);
+    }
+
+    private function availableClients(): array
+    {
+        $user = Filament::auth()->user();
+
+        if ($user === null || $this->record->asesor_id === null) {
+            return [];
+        }
+
+        return Cliente::query()
+            ->visiblePorUsuario($user)
+            ->where('asesor_id', $this->record->asesor_id)
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->whereDoesntHave('gruposActuales')
+            ->with('persona')
+            ->get()
+            ->mapWithKeys(fn (Cliente $cliente): array => [
+                $cliente->id => GrupoResource::clienteLabel($cliente),
+            ])
+            ->all();
+    }
+
+    private function integrantesOptions(): array
+    {
+        return $this->record->clientes()
+            ->with('persona')
+            ->get()
+            ->mapWithKeys(function (Cliente $cliente): array {
+                $isLeader = in_array($cliente->pivot->rol, [GrupoCliente::ROL_LIDER, 'Líder Grupal'], true);
+
+                return [
+                    $cliente->id => GrupoResource::clienteLabel($cliente).($isLeader ? ' (LÍDER)' : ''),
+                ];
+            })
+            ->all();
+    }
+
+    private function gruposDestinoOptions(): array
+    {
+        $user = Filament::auth()->user();
+
+        if ($user === null) {
+            return [];
+        }
+
+        return Grupo::query()
+            ->visiblePorUsuario($user)
+            ->whereKeyNot($this->record->getKey())
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->whereDoesntHave('prestamos', fn ($query) => $query
+                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES))
+            ->orderBy('nombre')
+            ->pluck('nombre', 'id')
+            ->all();
+    }
+
     protected function getRedirectUrl(): string
     {
         return static::getResource()::getUrl('index');
     }
-   
-    public function retirarClienteDelGrupo($clienteId)
-    {
-        $grupo = $this->record;
-        $cliente = Cliente::findOrFail($clienteId);
-        $action = new \App\Filament\Dashboard\Resources\GrupoResource\Actions\RetirarClienteAction();
-        return $action::retirar($grupo, $cliente);
-    }
-   
-    protected function getHistorialIntegrantes()
-    {
-        // Devuelve todos los integrantes (activos e inactivos) con su estado y fechas
-        return $this->record->clientes()->withPivot(['fecha_ingreso', 'estado_grupo_cliente', 'rol'])->get()->map(function($cliente) {
-            return [
-                'nombre' => $cliente->persona->nombre . ' ' . $cliente->persona->apellidos,
-                'dni' => $cliente->persona->DNI,
-                'rol' => $cliente->pivot->rol,
-                'fecha_ingreso' => $cliente->pivot->fecha_ingreso,
-                'estado' => $cliente->pivot->estado_grupo_cliente,
-            ];
-        });
-    }
 }
-
-

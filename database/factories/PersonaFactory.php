@@ -3,7 +3,6 @@
 namespace Database\Factories;
 
 use App\Enums\EstadoRegistro;
-use Faker\Factory as FakerFactory;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -13,7 +12,7 @@ class PersonaFactory extends Factory
 {
     public function definition(): array
     {
-        $faker = FakerFactory::create('es_PE');
+        $faker = fake('es_PE');
         $firstNames = ['Juan', 'María', 'Carlos', 'Ana', 'Luis', 'Carmen', 'José', 'Isabel'];
         $lastNames = ['García', 'López', 'Martínez', 'González'];
 
