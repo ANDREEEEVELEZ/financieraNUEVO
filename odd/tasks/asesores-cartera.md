@@ -1,12 +1,14 @@
 # Asesores y cartera
 
-Rama: `feat/asesores-cartera`, creada desde `feat/schema-baseline` en `4f3f114`
-(P1 revisado, sobre P0 `45c7e72`). La integración en `desarrollo` es una decisión
-posterior, no parte de esta rebanada. Entrega: cadena local autorizada; sin push,
-PR ni merge. Runner: Pest sobre MySQL `financiera_pruebas`. Backlog: `R1.1`.
+Rama: `feat/asesores-cartera`, creada desde `feat/schema-baseline` en `4d14275`
+(integración del baseline cerrada, sobre P0 `45c7e72`). La integración en
+`desarrollo` es una decisión posterior, no parte de esta rebanada. Entrega:
+cadena local autorizada; sin push, PR ni merge. Runner: Pest sobre MySQL
+`financiera_pruebas`. Backlog: `R1.1`.
 
-> `odd/tasks/core-baseline-integration.md` es historial de la migración, no el
-> documento activo. Esta es la primera rebanada del flujo nuevo.
+> El índice quedó limpio: la integración del baseline se commiteó por unidad
+> funcional en `832b130`, `b2d8e86`, `9627407` y `4d14275`, con la suite en
+> verde. Este es el primer pack del flujo nuevo.
 
 ## Pack de contexto
 
@@ -34,7 +36,7 @@ Decisiones:
   INV-ACC-* — docs/dominio/acceso.md
 
 Estado:
-  rama: feat/asesores-cartera desde 4f3f114
+  rama: feat/asesores-cartera desde 4d14275
   código: sin implementar
   siguiente: T1 — revisar índices y consulta base
 
@@ -81,6 +83,6 @@ quién ve qué en la cartera.
   (feature de cada backlog), saber que sigue en el plan». Se entregan ADR 0002,
   `docs/dominio/`, `docs/product-backlog.md` y este documento.
 - L2 — 2026-11-18: el trabajo previo de cartera (151 archivos en el índice) se
-  trata como cantera. Esta rebanada no reconstruye el prefijo P2 ni reintenta su
-  commit; toma de allí la consulta, la política y los tests que ya existen y los
-  usa con el esquema aprobado.
+  trató como cantera mientras la integración seguía sin commit. El índice se
+  cerró por unidad funcional y pasó la suite completa: R1.1 arranca del árbol
+  limpio y reutiliza esas piezas como código entregado, no como borrador.
