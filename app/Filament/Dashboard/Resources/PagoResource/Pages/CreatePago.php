@@ -3,69 +3,50 @@
 namespace App\Filament\Dashboard\Resources\PagoResource\Pages;
 
 use App\Filament\Dashboard\Resources\PagoResource;
-use Filament\Actions;
+use App\Models\Prestamo;
+use App\Models\User;
+use App\Services\PagoService;
+use Filament\Facades\Filament;
 use Filament\Resources\Pages\CreateRecord;
+use Illuminate\Database\Eloquent\Model;
 
+/**
+ * Collection form. The record is created by PagoService::registrar(), inside
+ * its own transaction; the page never writes Pago or DetallePago rows itself.
+ */
 class CreatePago extends CreateRecord
 {
     protected static string $resource = PagoResource::class;
-
-    protected function mutateFormDataBeforeCreate(array $data): array
-    {
-        if (empty($data['estado_pago'])) {
-            $data['estado_pago'] = 'Pendiente';
-        }
-
-
-        if (empty($data['fecha_pago'])) {
-            $data['fecha_pago'] = now();
-        }
-          $data['monto_mora_pagada'] = $data['monto_mora_pagada'] ?? 0;
-
-        return $data;
-    }
-
 
     protected function getRedirectUrl(): string
     {
         return static::getResource()::getUrl('index');
     }
 
-    public function mount(): void
+    protected function handleRecordCreation(array $data): Model
     {
-        parent::mount();
-        $cuotaGrupalId = request()->get('cuota_grupal_id');
-        if ($cuotaGrupalId) {
-            $cuota = \App\Models\CuotasGrupales::with('mora', 'prestamo.grupo')->find($cuotaGrupalId);
-            if ($cuota) {
-                // Calcular el saldo pendiente actual
-                $pagosAprobados = $cuota->pagos()->where('estado_pago', 'Aprobado')->sum('monto_pagado');
-                $montoCuota = floatval($cuota->monto_cuota_grupal);
-                $montoMora = $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0;
-                $saldoPendiente = max(($montoCuota + $montoMora) - $pagosAprobados, 0);
+        $actor = Filament::auth()->user();
+        abort_unless($actor instanceof User, 403);
 
-                $this->form->fill([
-                    'cuota_grupal_id' => $cuota->id,
-                    'grupo_id' => $cuota->prestamo->grupo->id ?? null,
-                    'numero_cuota' => $cuota->numero_cuota,
-                    'monto_cuota' => $cuota->monto_cuota_grupal,
-                    'monto_mora_pagada' => $montoMora,
-                    'saldo_pendiente_actual' => $saldoPendiente,
-                    'estado_pago' => 'Pendiente',
-                    'fecha_pago' => now(),
-                ]);
-            }
-        } else {
+        $prestamo = Prestamo::query()->findOrFail($data['prestamo_id']);
 
-            $this->form->fill([
-                'estado_pago' => 'Pendiente',
-                'fecha_pago' => now(),
-            ]);
-        }
-    }
+        $detalles = collect($data['detalles'] ?? [])
+            ->map(fn (array $detalle): array => [
+                'cuota_individual_id' => (int) $detalle['cuota_individual_id'],
+                'monto_capital' => (string) ($detalle['monto_capital'] ?? '0.00'),
+                'monto_interes' => (string) ($detalle['monto_interes'] ?? '0.00'),
+                'monto_mora' => (string) ($detalle['monto_mora'] ?? '0.00'),
+            ])
+            ->values()
+            ->all();
 
-    protected function getFormSchema(): array
-    {
-        return parent::getFormSchema();
+        return app(PagoService::class)->registrar(
+            $prestamo,
+            $actor,
+            (string) $data['monto'],
+            $detalles,
+            (string) ($data['metodo'] ?? 'efectivo'),
+            blank($data['codigo_operacion'] ?? null) ? null : (string) $data['codigo_operacion'],
+        );
     }
 }

@@ -2,597 +2,235 @@
 
 namespace App\Filament\Dashboard\Resources;
 
+use App\Enums\EstadoCuota;
+use App\Enums\EstadoPago;
+use App\Enums\EstadoPrestamo;
 use App\Filament\Dashboard\Resources\PagoResource\Pages;
+use App\Models\CuotaIndividual;
 use App\Models\Pago;
-use App\Models\CuotasGrupales;
+use App\Models\Prestamo;
+use App\Models\User;
+use App\Services\PagoService;
+use Filament\Facades\Filament;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Forms\Get;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\Hidden;
 use Filament\Tables\Table;
-use Filament\Tables\Actions\Action;
-use Filament\Tables\Actions\ActionGroup;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Eloquent\Builder;
-use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
-
+/**
+ * Payment list and collection form.
+ *
+ * Every write goes through PagoService::registrar() or PagoService::anular();
+ * this resource never calls Pago::create() or Detail writes directly.
+ */
 class PagoResource extends Resource
 {
     protected static ?string $model = Pago::class;
-   protected static ?string $navigationIcon = 'heroicon-o-credit-card';
+
+    protected static ?string $navigationIcon = 'heroicon-o-receipt-percent';
+
     protected static ?string $navigationLabel = 'Pagos';
+
     protected static ?string $modelLabel = 'Pago';
+
     protected static ?string $pluralModelLabel = 'Pagos';
 
-public static function form(Form $form): Form
-{
-    return $form->schema([
-        Select::make('grupo_id')
-            ->label('Grupo')
-            ->prefixIcon('heroicon-o-rectangle-stack')
-            ->options(function () {
-                $user = request()->user();
-                $query = \App\Models\Grupo::whereHas('prestamos', function($q) {
-                    $q->where('estado', 'Aprobado');
-                })->orderBy('nombre_grupo', 'asc');
-
-                if ($user->hasRole('Asesor')) {
-                    $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-                    if ($asesor) {
-                        $query->where('asesor_id', $asesor->id);
-                    } else {
-                        return [];
-                    }
-                } elseif (!$user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-                    return [];
-                }
-
-                return $query->pluck('nombre_grupo', 'id');
-            })
-           ->afterStateHydrated(function ($component, $state, $record) {
-                if ($record && $record->cuotaGrupal && $record->cuotaGrupal->prestamo && $record->cuotaGrupal->prestamo->grupo) {
-                    $component->state($record->cuotaGrupal->prestamo->grupo->id);
-
-                    $user = request()->user();
-                    if (strtolower($record->estado_pago) !== 'pendiente' ||
-                        $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-                        $component->disabled(true);
-                    } else {
-                        $component->disabled(false);
-                    }
-                }
-            })
-            ->afterStateUpdated(function ($state, callable $set, callable $get) {
-                $cuotas = CuotasGrupales::whereHas('prestamo', function ($query) use ($state) {
-                        $query->where('grupo_id', $state);
-                    })
-                    ->pluck('id');
-
-                $pagoPendiente = Pago::whereIn('cuota_grupal_id', $cuotas)
-                    ->where('estado_pago', 'Pendiente')
-                    ->exists();
-
-                if ($pagoPendiente) {
-                    Notification::make()
-                        ->title('Este grupo ya tiene un pago pendiente')
-                        ->body('No puedes registrar un nuevo pago hasta que se apruebe o rechace el anterior.')
-                        ->danger()
-                        ->persistent()
-                        ->send();
-
-                    $set('grupo_id', null);
-                    $set('cuota_grupal_id', null);
-                    $set('numero_cuota', null);
-                    $set('monto_cuota', null);
-                    $set('monto_mora_pagada', 0.00);
-                    $set('saldo_pendiente_actual', 0.00);
-                    $set('monto_pagado', 0.00);
-                    $set('tipo_pago', null);
-                    return;
-                }
-
-                $cuotas = CuotasGrupales::whereHas('prestamo', function ($query) use ($state) {
-                        $query->where('grupo_id', $state);
-                    })
-                    ->whereIn('estado_cuota_grupal', ['vigente', 'mora'])
-                    ->orderBy('numero_cuota', 'asc')
-                    ->get();
-
-                // Buscar la primera cuota con saldo pendiente
-                $primeraPendiente = $cuotas->first(function ($c) { return $c->saldoPendiente() > 0; });
-
-                // Si se está llegando desde el módulo de moras y ya hay una cuota seleccionada (por ejemplo, la 4), validar si hay anteriores pendientes
-                $cuotaSeleccionadaId = $get('cuota_grupal_id');
-                if ($cuotaSeleccionadaId) {
-                    $cuotaSeleccionada = $cuotas->firstWhere('id', $cuotaSeleccionadaId);
-                    if ($cuotaSeleccionada && $primeraPendiente && $cuotaSeleccionada->id != $primeraPendiente->id) {
-                        Notification::make()
-                            ->title('No puedes registrar el pago de esta cuota')
-                            ->body('Debes pagar primero la cuota anterior en mora o con saldo pendiente.')
-                            ->danger()
-                            ->persistent()
-                            ->send();
-                        $set('grupo_id', null);
-                        $set('cuota_grupal_id', null);
-                        $set('numero_cuota', null);
-                        $set('monto_cuota', null);
-                        $set('monto_mora_pagada', 0.00);
-                        $set('saldo_pendiente_actual', 0.00);
-                        $set('monto_pagado', 0.00);
-                        $set('tipo_pago', null);
-                        return;
-                    }
-                }
-
-                // Si no hay cuota seleccionada, o es la primera pendiente, setear normalmente
-                foreach ($cuotas as $cuota) {
-                    if ($cuota->saldoPendiente() > 0) {
-                        $set('cuota_grupal_id', $cuota->id);
-                        $set('numero_cuota', $cuota->numero_cuota);
-                        $set('monto_cuota', $cuota->monto_cuota_grupal);
-                        $set('monto_mora_pagada', $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0);
-                        $set('saldo_pendiente_actual', $cuota->saldoPendiente());
-                        $tipoPago = $get('tipo_pago');
-                        if ($tipoPago === 'pago_completo') {
-                            $set('monto_pagado', $cuota->saldoPendiente());
-                        } else {
-                            $set('monto_pagado', 0.00);
-                        }
-                        return;
-                    }
-                }
-                // Si no hay cuotas pendientes
-                $set('cuota_grupal_id', null);
-                $set('numero_cuota', null);
-                $set('monto_cuota', null);
-                $set('monto_mora_pagada', 0.00);
-                $set('saldo_pendiente_actual', 0.00);
-                $set('monto_pagado', 0.00);
-                $set('tipo_pago', null);
-            })
-            ->searchable()
-           ->required()
-            ->reactive()
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            }),
-
-        Hidden::make('cuota_grupal_id')->required(),
-
-        TextInput::make('numero_cuota')
-            ->label('Número de Cuota')
-            ->disabled(true)
-            ->prefixIcon('heroicon-o-hashtag')
-            ->numeric()
-            ->required()
-            ->dehydrated()
-            ->afterStateHydrated(function ($component, $state, $record) {
-                if ($record && $record->cuotaGrupal) {
-                    $component->state($record->cuotaGrupal->numero_cuota);
-                }
-            }),
-
-        TextInput::make('monto_cuota')
-            ->label('Monto de la Cuota')
-            ->prefix('S/.')
-            ->numeric()
-            ->disabled(true)
-            ->required()
-            ->dehydrated()
-            ->afterStateHydrated(function ($component, $state, $record) {
-                if ($record && $record->cuotaGrupal) {
-                    $component->state($record->cuotaGrupal->monto_cuota_grupal);
-                }
-            }),
-
-        TextInput::make('monto_mora_pagada')
-            ->label('Monto de Mora Aplicado')
-            ->prefix('S/.')
-            ->numeric()
-            ->disabled(true)
-            ->dehydrated(true)
-            ->default(function (callable $get) {
-                $cuotaId = $get('cuota_grupal_id');
-                if ($cuotaId && $cuota = CuotasGrupales::with('mora')->find($cuotaId)) {
-                    return $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0.00;
-                }
-                return 0.00;
-            })
-            ->afterStateHydrated(function ($component, $state, $record, callable $get) {
-                if ($record && $record->cuotaGrupal && $record->cuotaGrupal->mora) {
-                    $component->state(abs($record->cuotaGrupal->mora->monto_mora_calculado));
-                } else {
-                    $cuotaId = $get('cuota_grupal_id');
-                    if ($cuotaId && $cuota = CuotasGrupales::with('mora')->find($cuotaId)) {
-                        $component->state($cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0.00);
-                    } else {
-                        $component->state(0.00);
-                    }
-                }
-            }),
-
-        TextInput::make('saldo_pendiente_actual')
-            ->label('Saldo Pendiente')
-            ->numeric()
-            ->disabled(true)
-            ->dehydrated(false)
-            ->prefix('S/.')
-            ->afterStateHydrated(function ($component, $state, $record, callable $get) {
-                if ($record && $record->cuotaGrupal) {
-                    $component->state($record->cuotaGrupal->saldoPendiente());
-                } else {
-                    $cuotaId = $get('cuota_grupal_id');
-                    if ($cuotaId && $cuota = CuotasGrupales::with('mora')->find($cuotaId)) {
-                        $component->state($cuota->saldoPendiente());
-                    }
-                }
-            }),
-
-        Select::make('tipo_pago')
-            ->label('Tipo de Pago')
-            ->options([
-                'pago_completo' => 'Pago Completo',
-                'pago_parcial' => 'Pago Parcial',
-            ])
-            ->required()
-            ->reactive()
-            ->dehydrated(true)
-            ->afterStateUpdated(function ($state, callable $set, callable $get) {
-                $cuotaId = $get('cuota_grupal_id');
-                if (!$cuotaId) return;
-
-                $cuota = CuotasGrupales::with('mora')->find($cuotaId);
-                $montoCuota = $cuota ? floatval($cuota->monto_cuota_grupal) : 0;
-                $montoMora = $cuota && $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0;
-
-                $pagosAprobados = $cuota ? $cuota->pagos()->where('estado_pago', 'Aprobado')->sum('monto_pagado') : 0;
-                $saldoPendiente = max(($montoCuota + $montoMora) - $pagosAprobados, 0);
-
-                if ($state === 'pago_completo') {
-                    $set('monto_pagado', $saldoPendiente);
-                    $set('monto_mora_pagada', $montoMora);
-                } elseif ($state === 'pago_parcial') {
-                    $set('monto_mora_pagada', $montoMora);
-                }
-            })
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            }),
-
-        TextInput::make('monto_pagado')
-            ->label('Monto Pagado')
-            ->prefix('S/.')
-            ->numeric()
-            ->minValue(0)
-            ->rules(['numeric', 'min:0.01'])
-            ->extraAttributes([
-                'onkeydown' => "if (event.key === '-' || event.key === 'e') event.preventDefault();",
-                'inputmode' => 'decimal',
-            ])
-            ->required()
-            ->disabled(function (callable $get, $record) {
-                $user = request()->user();
-
-                // Si es super_admin o jefe, siempre deshabilitar
-                if ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-                    return true;
-                }
-
-                if ($record !== null && strtolower($record->estado_pago) !== 'pendiente') {
-                    return true;
-                }
-
-                return $get('tipo_pago') === 'pago_completo';
-            })
-            ->dehydrated()
-            ->live(onBlur: true)
-            ->afterStateUpdated(function ($state, callable $set, callable $get) {
-                $saldoPendiente = floatval($get('saldo_pendiente_actual') ?? 0);
-                $montoPagado = floatval($state ?? 0);
-
-                if ($montoPagado > $saldoPendiente && $saldoPendiente > 0) {
-                    $set('monto_pagado', $saldoPendiente);
-                }
-            })
-            ->helperText(function (callable $get) {
-                $saldoPendiente = $get('saldo_pendiente_actual');
-                if ($saldoPendiente > 0) {
-                    return 'Máximo a pagar: S/. ' . number_format($saldoPendiente, 2);
-                }
-                return null;
-            }),
-
-        TextInput::make('codigo_operacion')
-            ->label('Código de Operación')
-            ->prefixIcon('heroicon-o-finger-print')
-            ->required()
-            ->maxLength(255)
-            ->afterStateHydrated(function ($component, $state, $record) {
-                if ($record && $record->codigo_operacion) {
-                    $component->state($record->codigo_operacion);
-                }
-            })
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            }),
-
-        DateTimePicker::make('fecha_pago')
-            ->label('Fecha de Pago')
-             ->prefixIcon('heroicon-o-calendar-days')
-            ->required()
-            ->dehydrated(true)
-            ->maxDate(now())
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            })
-            ->default(function () {
-                return now()->format('Y-m-d H:i:s');
-            }),
-
-        TextInput::make('observaciones')
-            ->label('Observaciones')
-            ->prefixIcon('heroicon-o-pencil-square')
-            ->maxLength(255)
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            }),
-
-        Select::make('estado_pago')
-            ->label('Estado del Pago')
-              ->prefixIcon('heroicon-o-check-badge')
-            ->options([
-                'Pendiente' => 'Pendiente',
-                'aprobado' => 'Aprobado',
-                'Rechazado' => 'Rechazado',
-            ])
-            ->default('Pendiente')
-            ->disabled(true)
-            ->dehydrated(),
-
-        TextInput::make('saldo_pendiente')
-            ->label('Saldo Pendiente (Total a Pagar)')
-            ->numeric()
-            ->disabled(function ($record) {
-                $user = request()->user();
-                return $record !== null && (
-                    strtolower($record->estado_pago) !== 'pendiente' ||
-                    $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])
-                );
-            })
-            ->dehydrated(false)
-            ->visible(fn ($record) => $record !== null && false)
-            ->afterStateHydrated(function ($component, $state, $record) {
-                if ($record && $record->cuotaGrupal) {
-                    $cuota = $record->cuotaGrupal->fresh();
-                    $saldo = floatval($cuota->saldo_pendiente);
-                    $mora = $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0;
-
-                    if (strtolower($record->estado_pago) === 'pendiente') {
-                        $component->state($saldo + $mora);
-                    } else {
-                        $pagosAprobados = $cuota->pagos()->where('estado_pago', 'Aprobado')->sum('monto_pagado');
-                        $saldoReal = max(($saldo + $mora) - $pagosAprobados, 0);
-                        $component->state($saldoReal);
-                    }
-                } else {
-                    $component->state(null);
-                }
-            })
-    ]);
-}
+    public static function form(Form $form): Form
+    {
+        return $form->schema([
+            Forms\Components\Section::make('Cobro')
+                ->schema([
+                    Forms\Components\Select::make('prestamo_id')
+                        ->label('Préstamo')
+                        ->options(fn (): array => self::prestamoOptions())
+                        ->searchable()
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(fn (Forms\Set $set) => $set('detalles', []))
+                        ->helperText('Solo se muestran préstamos activos de tu cartera.'),
+                    Forms\Components\TextInput::make('monto')
+                        ->label('Monto recibido')
+                        ->prefix('S/')
+                        ->numeric()
+                        ->step('0.01')
+                        ->required()
+                        ->rules(self::moneyRules())
+                        ->validationMessages(self::moneyMessages()),
+                    Forms\Components\Select::make('metodo')
+                        ->label('Método')
+                        ->options([
+                            'efectivo' => 'Efectivo',
+                            'transferencia' => 'Transferencia',
+                        ])
+                        ->default('efectivo')
+                        ->required(),
+                    Forms\Components\TextInput::make('codigo_operacion')
+                        ->label('Código de operación')
+                        ->maxLength(50)
+                        ->helperText('Opcional. No se puede repetir dentro del mismo préstamo.'),
+                ])->columns(2),
+            Forms\Components\Section::make('Distribución por cuota')
+                ->description('La suma de capital, interés y mora debe ser igual al monto recibido.')
+                ->schema([
+                    Forms\Components\Repeater::make('detalles')
+                        ->label('Cuotas')
+                        ->schema([
+                            Forms\Components\Select::make('cuota_individual_id')
+                                ->label('Cuota')
+                                ->options(fn (Get $get): array => self::cuotaOptions($get('../../prestamo_id')))
+                                ->searchable()
+                                ->required(),
+                            Forms\Components\TextInput::make('monto_capital')
+                                ->label('Capital')
+                                ->prefix('S/')
+                                ->numeric()
+                                ->step('0.01')
+                                ->default('0.00')
+                                ->required()
+                                ->rules(self::moneyRules())
+                                ->validationMessages(self::moneyMessages()),
+                            Forms\Components\TextInput::make('monto_interes')
+                                ->label('Interés')
+                                ->prefix('S/')
+                                ->numeric()
+                                ->step('0.01')
+                                ->default('0.00')
+                                ->required()
+                                ->rules(self::moneyRules())
+                                ->validationMessages(self::moneyMessages()),
+                            Forms\Components\TextInput::make('monto_mora')
+                                ->label('Mora')
+                                ->prefix('S/')
+                                ->numeric()
+                                ->step('0.01')
+                                ->default('0.00')
+                                ->required()
+                                ->rules(self::moneyRules())
+                                ->validationMessages(self::moneyMessages()),
+                        ])
+                        ->columns(4)
+                        ->minItems(1)
+                        ->required()
+                        ->addActionLabel('Agregar cuota'),
+                ]),
+        ]);
+    }
 
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with([
+                'prestamo.grupo',
+                'prestamo.cliente.persona',
+                'registradoPor',
+            ]))
             ->columns([
-                Tables\Columns\TextColumn::make('cuotaGrupal.numero_cuota')
-                    ->label('Cuota')
-                    ->sortable()
-                    ->alignLeft()
-                    ->searchable()
-                    ->width('45px'),
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.prestamo.grupo.nombre_grupo')
-                    ->label('Grupo')
-                    ->sortable()
-                    ->searchable()
-                    ->alignLeft()
-                    ->width('80px'),
-
-                Tables\Columns\TextColumn::make('tipo_pago')
-                    ->label('Tipo')
-                    ->alignLeft()
-                    ->searchable()
-                    ->width('65px'),
-                Tables\Columns\TextColumn::make('codigo_operacion')
-                    ->label('Cód. Oper')
-                    ->alignLeft()
-                    ->searchable()
-                    ->width('100px'),
+                Tables\Columns\TextColumn::make('prestamo')
+                    ->label('Préstamo')
+                    ->getStateUsing(fn (Pago $record): string => self::prestamoLabel($record->prestamo)),
+                Tables\Columns\TextColumn::make('monto')
+                    ->label('Monto')
+                    ->money('PEN')
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('metodo')
+                    ->label('Método')
+                    ->badge()
+                    ->formatStateUsing(fn (string $state): string => ucfirst($state)),
                 Tables\Columns\TextColumn::make('fecha_pago')
-                    ->label('F. Pago')
-                    ->dateTime('d/m/Y')
-
-                    ->sortable()
-                    ->alignLeft()
-                    ->default(now())
-                    ->width('75px'),
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.fecha_vencimiento')
-                    ->label('F.Venc.')
-                    ->dateTime('d/m/Y')
-                    ->sortable()
-                    ->alignLeft()
-                    ->width('75px'),
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.monto_cuota_grupal')
-                    ->label('Cuota')
-                    ->alignLeft()
-                    ->sortable()
-                    ->money('PEN')
-                    ->width('70px'),
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.mora.monto_mora_calculado')
-                    ->label('Mora')
-                    ->alignLeft()
-                    ->money('PEN')
-                    ->formatStateUsing(function($state, $record) {
-                        $mora = $record->cuotaGrupal && $record->cuotaGrupal->mora ? $record->cuotaGrupal->mora : null;
-                        // Siempre mostrar el monto de mora calculado, aunque esté pagada
-                        if (!$mora || !isset($mora->monto_mora_calculado)) {
-                            return number_format(0, 2);
-                        }
-                        return number_format(abs($mora->monto_mora_calculado), 2);
-                    })
-                    ->width('65px'),
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.monto_total_a_pagar')
-                    ->label('Total')
-                    ->alignLeft()
-                    ->money('PEN')
-                    ->formatStateUsing(function ($state, $record) {
-                        $cuota = $record->cuotaGrupal;
-                        $saldo = $cuota ? floatval($cuota->monto_cuota_grupal) : 0;
-                        $mora = $cuota && $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0;
-                        // Siempre mostrar la suma cuota + mora, aunque ya esté pagada
-                        return number_format($saldo + $mora, 2);
-                    })
-                    ->width('75px'),
-
-                Tables\Columns\TextColumn::make('monto_pagado')
-                    ->label('Pagado')
-                    ->alignLeft()
-                    ->searchable()
-                    ->money('PEN')
-                    ->width('65px'),
-
-
-
-                Tables\Columns\TextColumn::make('cuotaGrupal.saldo_pendiente')
-                    ->label('Saldo')
-                    ->formatStateUsing(fn($record) => 'S/. ' . number_format($record->cuotaGrupal->saldoPendiente(), 2))
-                    ->sortable()
-                    ->formatStateUsing(function ($state, $record) {
-                        // Si el pago está rechazado, no mostrar saldo
-                        if ($record->estado_pago === 'Rechazado') {
-                            return 'N/A';
-                        }
-
-                        $cuota = $record->cuotaGrupal?->fresh();
-
-                        if (!$cuota) {
-                            return '-';
-                        }
-
-                        $montoCuota = floatval($cuota->monto_cuota_grupal);
-                        $montoMora = $cuota->mora ? abs($cuota->mora->monto_mora_calculado) : 0;
-
-                        $pagosAprobados = $cuota->pagos()
-                            ->where('estado_pago', 'Aprobado')
-                            ->sum('monto_pagado');
-
-                        $saldo = max(($montoCuota + $montoMora) - $pagosAprobados, 0);
-
-                        return number_format($saldo, 2);
-                    })
-                    ->width('70px'),
-
-                Tables\Columns\TextColumn::make('estado_pago')
+                    ->label('Fecha')
+                    ->dateTime('d/m/Y H:i')
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('detalles_count')
+                    ->label('Cuotas')
+                    ->counts('detalles')
+                    ->badge(),
+                Tables\Columns\TextColumn::make('estado')
                     ->label('Estado')
-                    ->alignLeft()
-                    ->searchable()
-                    ->width('60px'),
+                    ->badge()
+                    ->formatStateUsing(fn (EstadoPago $state): string => $state === EstadoPago::Registrado ? 'Registrado' : 'Anulado')
+                    ->color(fn (EstadoPago $state): string => $state === EstadoPago::Registrado ? 'success' : 'danger'),
+                Tables\Columns\TextColumn::make('registradoPor.name')
+                    ->label('Registrado por')
+                    ->toggleable(),
             ])
             ->filters([
-                Tables\Filters\Filter::make('fecha_pago')
-                    ->form([
-                        Forms\Components\DatePicker::make('from')->label('Desde'),
-                        Forms\Components\DatePicker::make('until')->label('Hasta'),
-                    ])
-                    ->query(function ($query, array $data) {
-                        return $query
-                            ->when($data['from'], fn ($q, $date) => $q->whereDate('fecha_pago', '>=', $date))
-                            ->when($data['until'], fn ($q, $date) => $q->whereDate('fecha_pago', '<=', $date));
-                    }),
+                Tables\Filters\SelectFilter::make('estado')
+                    ->label('Estado')
+                    ->options([
+                        EstadoPago::Registrado->value => 'Registrado',
+                        EstadoPago::Anulado->value => 'Anulado',
+                    ]),
+                Tables\Filters\SelectFilter::make('metodo')
+                    ->label('Método')
+                    ->options([
+                        'efectivo' => 'Efectivo',
+                        'transferencia' => 'Transferencia',
+                    ]),
             ])
             ->actions([
-                ActionGroup::make([
-                    Tables\Actions\EditAction::make(),
-                    Action::make('aprobar')
-                        ->label('Aprobar')
-                        ->icon('heroicon-m-check-circle')
-                        ->color('success')
-                        ->visible(fn ($record) => in_array(strtolower($record->estado_pago), ['pendiente']) && Auth::user()?->hasAnyRole(['super_admin', 'Jefe de operaciones']))
-                        ->action(function ($record) {
-                            $record->aprobar();
-                            \Filament\Notifications\Notification::make()
-                                ->title('Pago aprobado')
-                                ->success()
-                                ->send();
-                        }),
+                Tables\Actions\Action::make('anular')
+                    ->label('Anular')
+                    ->icon('heroicon-o-arrow-uturn-left')
+                    ->color('danger')
+                    ->visible(fn (Pago $record): bool => $record->estado === EstadoPago::Registrado
+                        && (Filament::auth()->user()?->can('reverse', $record) ?? false))
+                    ->requiresConfirmation()
+                    ->modalHeading('Anular pago')
+                    ->modalDescription('La reversión vuelve a calcular las cuotas y registra el movimiento de egreso. No se borra ningún dato.')
+                    ->form([
+                        Forms\Components\Textarea::make('motivo')
+                            ->label('Motivo')
+                            ->required()
+                            ->maxLength(200)
+                            ->rows(3),
+                    ])
+                    ->action(function (Pago $record, array $data): void {
+                        $actor = Filament::auth()->user();
+                        abort_unless($actor instanceof User, 403);
 
-                    Action::make('rechazar')
-                        ->label('Rechazar')
-                        ->icon('heroicon-m-x-circle')
-                        ->color('danger')
-                        ->visible(fn ($record) => in_array(strtolower($record->estado_pago), ['pendiente']) && Auth::user()?->hasAnyRole(['super_admin', 'Jefe de operaciones']))
-                        ->action(function ($record) {
-                            $record->rechazar();
-                            \Filament\Notifications\Notification::make()
-                                ->title('Pago rechazado')
+                        Gate::forUser($actor)->authorize('reverse', $record);
+
+                        try {
+                            app(PagoService::class)->anular($record, $actor, (string) $data['motivo']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()
                                 ->danger()
+                                ->title('No se pudo anular el pago')
+                                ->body(collect($exception->errors())->flatten()->first())
                                 ->send();
-                        }),
-                ]),
-            ]);
-    }
 
-    public static function getRelations(): array
-    {
-        return [];
+                            return;
+                        }
+
+                        Notification::make()
+                            ->success()
+                            ->title('Pago anulado')
+                            ->body('La operación fue revertida y quedó registrada en el historial financiero.')
+                            ->send();
+                    }),
+            ])
+            ->defaultSort('fecha_pago', 'desc');
     }
 
     public static function getEloquentQuery(): Builder
     {
-        $user = request()->user();
         $query = parent::getEloquentQuery();
+        $user = Filament::auth()->user();
 
-        if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-
-            if ($asesor) {
-                $query->whereHas('cuotaGrupal.prestamo.grupo', function ($subQuery) use ($asesor) {
-                    $subQuery->where('asesor_id', $asesor->id);
-                });
-            }
+        if (! $user instanceof User) {
+            return $query->whereRaw('1 = 0');
         }
 
-        return $query;
+        return $query->whereHas(
+            'prestamo',
+            fn (Builder $loan): Builder => $loan->visiblePorUsuario($user),
+        );
     }
 
     public static function getPages(): array
@@ -600,8 +238,94 @@ public static function form(Form $form): Form
         return [
             'index' => Pages\ListPagos::route('/'),
             'create' => Pages\CreatePago::route('/crear'),
-            'edit' => Pages\EditPago::route('/{record}/editar'),
-             'grupo-detalle' => Pages\GrupoDetallePagos::route('/grupo/{grupo}'),
         ];
+    }
+
+    /**
+     * Active loans of the authenticated portfolio, keyed by id.
+     *
+     * @return array<int, string>
+     */
+    public static function prestamoOptions(): array
+    {
+        $user = Filament::auth()->user();
+
+        if ($user === null) {
+            return [];
+        }
+
+        $query = Prestamo::query()
+            ->with(['grupo', 'cliente.persona'])
+            ->visiblePorUsuario($user)
+            ->where('estado', EstadoPrestamo::Activo->value);
+
+        return $query->orderBy('id')->get()
+            ->mapWithKeys(fn (Prestamo $prestamo): array => [
+                $prestamo->id => self::prestamoLabel($prestamo),
+            ])
+            ->all();
+    }
+
+    /**
+     * Installments of the selected loan with their outstanding amounts.
+     *
+     * @return array<int, string>
+     */
+    public static function cuotaOptions(mixed $prestamoId): array
+    {
+        if (blank($prestamoId)) {
+            return [];
+        }
+
+        return CuotaIndividual::query()
+            ->with(['participacion.cliente.persona', 'mora'])
+            ->whereHas('participacion', fn (Builder $query): Builder => $query->where('prestamo_id', (int) $prestamoId))
+            ->where('estado', '!=', EstadoCuota::Cancelada->value)
+            ->orderBy('numero_cuota')
+            ->orderBy('id')
+            ->get()
+            ->mapWithKeys(fn (CuotaIndividual $cuota): array => [
+                $cuota->id => sprintf(
+                    'Cuota %d · %s · Capital S/ %s · Interés S/ %s · Mora S/ %s',
+                    $cuota->numero_cuota,
+                    trim(($cuota->participacion->cliente->persona->nombre ?? 'Cliente').' '.($cuota->participacion->cliente->persona->apellidos ?? '')),
+                    $cuota->monto_capital,
+                    $cuota->monto_interes,
+                    $cuota->mora?->monto_mora ?? '0.00',
+                ),
+            ])
+            ->all();
+    }
+
+    public static function prestamoLabel(?Prestamo $prestamo): string
+    {
+        if ($prestamo === null) {
+            return '—';
+        }
+
+        $owner = $prestamo->grupo?->nombre;
+        $persona = $prestamo->cliente?->persona;
+
+        if ($owner === null && $persona !== null) {
+            $owner = trim($persona->nombre.' '.$persona->apellidos);
+        }
+
+        return '#'.$prestamo->id.' · '.($owner ?? 'Préstamo').' · S/ '.$prestamo->monto_solicitado;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function moneyRules(): array
+    {
+        return ['regex:/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/'];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function moneyMessages(): array
+    {
+        return ['regex' => 'Usá un monto decimal no negativo, con hasta dos decimales.'];
     }
 }

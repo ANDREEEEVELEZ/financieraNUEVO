@@ -2,27 +2,19 @@
 
 namespace Database\Factories;
 
-use App\Models\CuotasGrupales;
+use App\Models\Prestamo;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-/**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\Pago>
- */
 class PagoFactory extends Factory
 {
-    protected $model = \App\Models\Pago::class;
-
     public function definition(): array
     {
         return [
-            'cuota_grupal_id' => CuotasGrupales::factory(),
-            'tipo_pago' => $this->faker->randomElement(['parcial', 'completo']),
-            'codigo_operacion' => $this->faker->uuid(),
-            'monto_pagado' => 150.00,
-            'monto_mora_pagada' => $this->faker->randomFloat(2, 0, 50),
-           'fecha_pago' => $this->faker->dateTime(),
-            'estado_pago' => 'pendiente',
-            'observaciones' => $this->faker->sentence(),
+            'prestamo_id' => Prestamo::factory()->activo(),
+            'monto' => '110.00', 'metodo' => 'efectivo',
+            'codigo_operacion' => fake()->unique()->uuid(), 'fecha_pago' => now(),
+            'registrado_por_id' => User::factory(), 'estado' => 'registrado',
         ];
     }
 }
