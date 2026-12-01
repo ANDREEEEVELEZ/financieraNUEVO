@@ -1,117 +1,91 @@
 <?php
 
+use App\Enums\EstadoMora;
+use App\Models\CuotaIndividual;
 use App\Models\Mora;
-use App\Models\CuotasGrupales;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use App\Models\Grupo;
-use App\Models\Cliente;
-use App\Models\Prestamo;
+use Illuminate\Support\Facades\DB;
 
 uses(Tests\TestCase::class, RefreshDatabase::class);
 
 describe('Mora', function () {
-    it('verifica que una mora esté asociada a una cuota grupal', function ()
-    {
-        $cuota = CuotasGrupales::factory()->create();
-        $mora = Mora::factory()->create
-        ([
-            'cuota_grupal_id' => $cuota->id,
-        ]);
-        expect($mora->cuotaGrupal)->toBeInstanceOf(CuotasGrupales::class);
-    });
-
-    it('calcula correctamente el monto de mora pendiente', function ()
-    {
-        $grupo = Grupo::factory()->create();
-        $clientes = Cliente::factory()->count(3)->create();
-        $grupo->clientes()->attach($clientes->pluck('id'),
-        [
-            'fecha_ingreso' => now(),
-            'rol' => 'miembro',
-            'estado_grupo_cliente' => 'activo',
-        ]);
-        $prestamo = Prestamo::factory()->create
-        ([
-            'grupo_id' => $grupo->id,
-        ]);
-        $cuota = CuotasGrupales::factory()->create
-        ([
-            'prestamo_id' => $prestamo->id,
-            'fecha_vencimiento' => now()->subDays(5),
-        ]);
-        $mora = Mora::factory()->create
-        ([
-            'cuota_grupal_id' => $cuota->id,
-            'estado_mora' => 'pendiente',
-            'fecha_atraso' => now()->subDays(1),
-        ]);
-        $mora->refresh();
-        $mora->update(['fecha_atraso' => now()]);
-        $mora->refresh();
-        $montoEsperado = 3 * 4;
-        expect($mora->monto_mora_calculado)->toEqual($montoEsperado);
-    });
-
-    it('no recalcula monto de mora si está pagada', function ()
-    {
-        $grupo = Grupo::factory()->create();
-        $clientes = Cliente::factory()->count(2)->create();
-
-        $grupo->clientes()->attach($clientes->pluck('id'),
-         [
-            'fecha_ingreso' => now(),
-            'rol' => 'miembro',
-            'estado_grupo_cliente' => 'activo',
-        ]);
-        $prestamo = Prestamo::factory()->create
-        ([
-            'grupo_id' => $grupo->id,
-        ]);
-        $cuota = CuotasGrupales::factory()->create
-        ([
-            'prestamo_id' => $prestamo->id,
-            'fecha_vencimiento' => now()->subDays(2),
-        ]);
+    it('se asocia a una cuota individual atómica', function () {
+        $cuota = CuotaIndividual::factory()->create();
         $mora = Mora::factory()->create([
-            'cuota_grupal_id' => $cuota->id,
-            'fecha_atraso' => now(),
-            'estado_mora' => 'pagada',
+            'cuota_individual_id' => $cuota->id,
         ]);
-        $mora->refresh();
-        $montoEsperado = 2 * 1;
-        expect($mora->monto_mora_calculado)->toEqual($montoEsperado);
+
+        expect($mora->cuotaIndividual)->toBeInstanceOf(CuotaIndividual::class)
+            ->and($mora->cuotaIndividual->is($cuota))->toBeTrue();
     });
 
-    it('no actualiza fecha de atraso si la mora está pagada', function ()
-    {
-        $grupo = Grupo::factory()->create();
-        $clientes = Cliente::factory()->count(2)->create();
-        $grupo->clientes()->attach($clientes->pluck('id'),
-        [
-            'fecha_ingreso' => now(),
-            'rol' => 'miembro',
-            'estado_grupo_cliente' => 'activo',
+    it('persiste el snapshot exacto de monto, días y fecha de cálculo', function () {
+        $cuota = CuotaIndividual::factory()->create();
+        $mora = Mora::factory()->create([
+            'cuota_individual_id' => $cuota->id,
+            'monto_mora' => '12.34',
+            'dias_atraso' => 5,
+            'fecha_calculo' => '2026-01-15',
+            'estado' => EstadoMora::Pendiente,
         ]);
-        $prestamo = Prestamo::factory()->create
-        ([
-            'grupo_id' => $grupo->id,
-        ]);
-        $cuota = CuotasGrupales::factory()->create
-        ([
-            'prestamo_id' => $prestamo->id,
-            'fecha_vencimiento' => now()->subDays(5),
-        ]);
-        $mora = Mora::factory()->create
-        ([
-            'cuota_grupal_id' => $cuota->id,
-            'estado_mora' => 'pagada',
-            'fecha_atraso' => now()->subDays(2),
-        ]);
-        $original = $mora->fecha_atraso;
-        $mora->actualizarDiasAtraso();
-        expect($mora->fresh()->fecha_atraso)->toEqual($original);
+
+        $persistida = DB::table('moras')->where('id', $mora->id)->first();
+
+        expect((string) $persistida->monto_mora)->toBe('12.34')
+            ->and((int) $persistida->dias_atraso)->toBe(5)
+            ->and($persistida->fecha_calculo)->toBe('2026-01-15')
+            ->and($persistida->estado)->toBe('pendiente')
+            ->and(method_exists($mora, 'calcularMontoMora'))->toBeFalse();
     });
 
+    it('mantiene congelado el snapshot cuando la mora está pagada', function () {
+        $cuota = CuotaIndividual::factory()->create();
+        $mora = Mora::factory()->create([
+            'cuota_individual_id' => $cuota->id,
+            'monto_mora' => '40.00',
+            'dias_atraso' => 10,
+            'fecha_calculo' => '2026-02-01',
+            'estado' => EstadoMora::Pagada,
+        ]);
 
+        $monto = $mora->monto_mora;
+        $dias = $mora->dias_atraso;
+        $fecha = $mora->fecha_calculo->toDateString();
 
+        $fresca = $mora->fresh();
+
+        expect($monto)->toBe('40.00')
+            ->and($dias)->toBe(10)
+            ->and($fecha)->toBe('2026-02-01')
+            ->and($fresca->estado)->toBe(EstadoMora::Pagada)
+            ->and($fresca->monto_mora)->toBe('40.00')
+            ->and($fresca->dias_atraso)->toBe(10)
+            ->and($fresca->fecha_calculo->toDateString())->toBe('2026-02-01');
+    });
+
+    it('no modifica fecha ni días al leer la mora', function () {
+        $cuota = CuotaIndividual::factory()->create();
+        $mora = Mora::factory()->create([
+            'cuota_individual_id' => $cuota->id,
+            'monto_mora' => '7.50',
+            'dias_atraso' => 3,
+            'fecha_calculo' => '2026-03-10',
+            'estado' => EstadoMora::ParcialmentePagada,
+        ]);
+
+        $antes = DB::table('moras')->where('id', $mora->id)->first();
+
+        $mora->monto_mora;
+        $mora->dias_atraso;
+        $mora->fecha_calculo;
+        $mora->estado;
+        $mora->fresh();
+
+        $despues = DB::table('moras')->where('id', $mora->id)->first();
+
+        expect($despues->fecha_calculo)->toBe($antes->fecha_calculo)
+            ->and((int) $despues->dias_atraso)->toBe((int) $antes->dias_atraso)
+            ->and((string) $despues->monto_mora)->toBe((string) $antes->monto_mora)
+            ->and($despues->updated_at)->toEqual($antes->updated_at);
+    });
 });
