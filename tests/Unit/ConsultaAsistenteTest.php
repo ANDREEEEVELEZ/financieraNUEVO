@@ -1,47 +1,27 @@
 <?php
 
+use App\Filament\Dashboard\Pages\AsistenteVirtual;
+use App\Http\Controllers\AsistenteController;
 use App\Models\ConsultaAsistente;
-use App\Models\User;
-use App\Models\Asesor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
 
 uses(Tests\TestCase::class, RefreshDatabase::class);
 
-describe('Modelo ConsultaAsistente', function () {
+describe('Retiro del asistente virtual', function (): void {
 
-    it('puede crear una consulta y asociarla a un usuario', function ()
-    {
-        $user = User::factory()->create();
-        $consulta = ConsultaAsistente::factory()->create
-        ([
-            'user_id' => $user->id,
-        ]);
-
-        expect($consulta)->toBeInstanceOf(ConsultaAsistente::class);
-        expect($consulta->user)->toBeInstanceOf(User::class);
+    it('no registra la tabla de consultas del asistente', function (): void {
+        expect(Schema::hasTable('consultas_asistente'))->toBeFalse();
     });
 
-    it('puede actualizar la respuesta de la consulta', function ()
-    {
-
-        $consulta = ConsultaAsistente::factory()->conRespuestaVacia()->create();
-
-        $consulta->respuesta = 'Respuesta automática';
-        $consulta->save();
-        $consulta->refresh();
-
-        expect($consulta->respuesta)->toBe('Respuesta automática');
+    it('retira el modelo y el controlador que persistian o exponia el esquema', function (): void {
+        expect(class_exists(ConsultaAsistente::class))->toBeFalse();
+        expect(class_exists(AsistenteController::class))->toBeFalse();
     });
 
-    it('solo muestra las consultas del usuario autenticado', function ()
-     {
-        $asesorUser = User::factory()->create();
-        $otroUser = User::factory()->create();
-        ConsultaAsistente::factory()->create(['user_id' => $asesorUser->id]);
-        ConsultaAsistente::factory()->create(['user_id' => $otroUser->id]);
-        $this->actingAs($asesorUser);
-        $consultas = ConsultaAsistente::where('user_id', $asesorUser->id)->get();
-        expect($consultas)->toHaveCount(1);
+    it('deshabilita la pagina del asistente y su navegacion', function (): void {
+        expect(AsistenteVirtual::canAccess())->toBeFalse();
+        expect(AsistenteVirtual::shouldRegisterNavigation())->toBeFalse();
     });
 
 });

@@ -3,16 +3,33 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\EstadoRegistro;
+use App\Models\Builders\DomainBuilder;
+use Filament\Models\Contracts\FilamentUser;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Traits\HasRoles;
-use Illuminate\Support\Facades\Log;
 
-class User extends Authenticatable
+class User extends Authenticatable implements FilamentUser
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, Notifiable, HasRoles;
+    use HasFactory, HasRoles, Notifiable;
+
+    public function newEloquentBuilder($query): DomainBuilder
+    {
+        return new DomainBuilder($query);
+    }
+
+    public function delete()
+    {
+        return $this->update(['active' => false]);
+    }
+
+    public function forceDelete()
+    {
+        throw new \LogicException('Account identities are retained for audit history.');
+    }
 
     /**
      * The attributes that are mass assignable.
@@ -61,32 +78,23 @@ class User extends Authenticatable
     }
 
     /**
-     * Determina si el usuario puede acceder a Filament Panel.
+     * Determines whether the user may reach the Filament dashboard panel.
      */
-public function canAccessPanel(\Filament\Panel $panel): bool
-{
-    // Debug temporal
-    Log::info('canAccessPanel called for user: ' . $this->email);
-    Log::info('User active: ' . ($this->active ? 'true' : 'false'));
-    Log::info('User roles: ' . implode(', ', $this->getRoleNames()->toArray()));
-    
-    // Simplificamos temporalmente para debug
-    // Si es super admin, siempre permitir acceso
-    if ($this->hasRole('super_admin')) {
-        Log::info('User has super_admin role - allowing access');
-        return true;
+    public function canAccessPanel(\Filament\Panel $panel): bool
+    {
+        return $this->hasActiveAccess();
     }
-    
-    $canAccess = $this->active && $this->hasAnyRole([
-        'super_admin',
-        'Jefe de operaciones',
-        'Jefe de creditos',
-        'Asesor',
-    ]);
-    
-    Log::info('Can access panel: ' . ($canAccess ? 'true' : 'false'));
-    
-    return $canAccess;
-}
 
+    public function hasActiveAccess(): bool
+    {
+        if (! $this->active) {
+            return false;
+        }
+
+        if ($this->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            return true;
+        }
+
+        return $this->hasRole('Asesor') && $this->asesor?->estado === EstadoRegistro::Activo;
+    }
 }

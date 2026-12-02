@@ -1,57 +1,100 @@
 <?php
+
 namespace App\Filament\Dashboard\Resources\AsesorResource\Pages;
+
+use App\Aplicacion\Cartera\AsesorService;
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource;
+use DomainException;
 use Filament\Actions;
-use Filament\Resources\Pages\EditRecord;
 use Filament\Notifications\Notification;
+use Filament\Resources\Pages\EditRecord;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Gate;
 
 class EditAsesor extends EditRecord
 {
     protected static string $resource = AsesorResource::class;
 
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $data['persona'] = $this->record->persona?->only([
+            'dni',
+            'nombre',
+            'apellidos',
+            'sexo',
+            'fecha_nacimiento',
+            'celular',
+            'correo',
+            'direccion',
+            'distrito',
+            'estado_civil',
+        ]) ?? [];
+
+        $data['user'] = $this->record->user?->only(['name', 'email']) ?? [];
+
+        return $data;
+    }
+
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        return app(AsesorService::class)->update($record, $data);
+    }
+
     protected function getHeaderActions(): array
     {
         return [
-            Actions\DeleteAction::make()
-            ->icon('heroicon-o-trash')
-                ->action(function () {
-                    // Buscar grupos asignados a este asesor
-                    $grupos = $this->record->grupos()->get();
-                    if ($grupos->count() > 0) {
-                        $cantidad = $grupos->count();
-                        $nombreAsesor = $this->record->persona ? $this->record->persona->nombre . ' ' . $this->record->persona->apellidos : '';
+            Actions\Action::make('activar')
+                ->label('Activar')
+                ->icon('heroicon-o-check-circle')
+                ->color('success')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Inactivo)
+                ->requiresConfirmation()
+                ->modalHeading('Activar Asesor')
+                ->modalSubmitActionLabel('Sí, activar')
+                ->action(function (): void {
+                    Gate::authorize('update', $this->record);
 
-                        \Filament\Notifications\Notification::make()
+                    app(AsesorService::class)->setActive($this->record, true, assignRole: true);
+
+                    Notification::make()
+                        ->success()
+                        ->title('Asesor activado')
+                        ->send();
+                }),
+            Actions\Action::make('inactivar')
+                ->label('Inactivar')
+                ->icon('heroicon-o-x-circle')
+                ->color('danger')
+                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Activo)
+                ->requiresConfirmation()
+                ->modalHeading('Inactivar Asesor')
+                ->modalDescription('El asesor quedará inactivo y su información se mantendrá en el sistema.')
+                ->modalSubmitActionLabel('Sí, inactivar')
+                ->action(function (): void {
+                    Gate::authorize('update', $this->record);
+
+                    try {
+                        app(AsesorService::class)->setActive($this->record, false);
+                    } catch (DomainException $exception) {
+                        Notification::make()
                             ->danger()
-                            ->title('¡Atención!')
-                            ->body('No puedes eliminar al asesor hasta reasignar sus ' . $cantidad . ' grupo(s). Por favor, reasigna todos los grupos a otro asesor antes de continuar.')
+                            ->title('No se puede inactivar')
+                            ->body($exception->getMessage())
                             ->persistent()
                             ->send();
-                        // Redirigir a la lista de grupos filtrando por nombre de asesor
-                        return redirect()->to(route('filament.dashboard.resources.grupos.index', ['tableFilters[asesor][value]' => $nombreAsesor]));
+
+                        return;
                     }
 
-                    // Si no tiene grupos, proceder a inactivar
-                    $this->record->update([
-                        'estado_asesor' => 'inactivo'
-                    ]);
-                    // Desactivar el usuario asociado si existe
-                    if ($this->record->user) {
-                        $this->record->user->update([
-                            'active' => false
-                        ]);
-                    }
-                    $nombreAsesor = $this->record->persona ? $this->record->persona->nombre . ' ' . $this->record->persona->apellidos : '';
-                    \Filament\Notifications\Notification::make()
+                    Notification::make()
                         ->success()
-                        ->title('Asesor eliminado')
-                        ->body('El asesor ' . $nombreAsesor . ' ha sido eliminado correctamente.')
+                        ->title('Asesor inactivado')
+                        ->body('El asesor fue retirado lógicamente y conserva su historial.')
                         ->send();
-                    return redirect()->to(static::getResource()::getUrl('index'));
-                })
-                ->requiresConfirmation()
-                ->modalDescription('¿Está seguro de que desea desactivar este asesor? El asesor quedará inactivo pero su información se mantendrá en el sistema.')
-                ->modalHeading('Desactivar Asesor'),
+
+                    $this->redirect(static::getResource()::getUrl('index'));
+                }),
         ];
     }
 
@@ -60,5 +103,3 @@ class EditAsesor extends EditRecord
         return static::getResource()::getUrl('index');
     }
 }
-
-

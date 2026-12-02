@@ -2,17 +2,16 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
-class Persona extends Model
+class Persona extends DomainModel
 {
-    use HasFactory;
-
     protected $table = 'personas';
 
     protected $fillable = [
-        'DNI',
+        'dni',
         'nombre',
         'apellidos',
         'sexo',
@@ -22,17 +21,29 @@ class Persona extends Model
         'direccion',
         'distrito',
         'estado_civil',
+        'estado',
     ];
 
-    protected $casts = [
-        'fecha_nacimiento' => 'date',
-    ];
-    public function user()
+    protected function casts(): array
+    {
+        return [
+            'fecha_nacimiento' => 'date',
+            'estado' => EstadoRegistro::class,
+        ];
+    }
+
+    public function user(): HasOne
     {
         return $this->hasOne(User::class, 'persona_id');
     }
-    public function clientes()
+
+    public function asesor(): HasOne
     {
-        return $this->hasMany(Cliente::class, 'persona_id'); // Asegúrate del nombre correcto del FK
+        return $this->hasOne(Asesor::class);
+    }
+
+    public function clientes(): HasMany
+    {
+        return $this->hasMany(Cliente::class);
     }
 }

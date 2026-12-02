@@ -4,6 +4,10 @@ Rules for AI agents and for code review (GGA reads this file). Every rule here i
 checkable on a diff. If a rule does not apply to the change, ignore it instead of
 inventing an issue.
 
+Report defects caused by the candidate, including regressions in unchanged
+consumers. Pre-existing issues outside the diff are follow-up advisories, not
+reasons to demand unrelated changes before accepting this candidate.
+
 ## Project
 
 - Laravel 12, PHP 8.4, Filament 3.3, MySQL 8.4, Vite 6 + Tailwind 4.
@@ -15,6 +19,21 @@ inventing an issue.
 - Roles: `super_admin`, `Asesor`, `Jefe de operaciones`, `Jefe de creditos`.
   There is no `Cajero` role: the advisor collects from their portfolio, the
   Jefe de operaciones registers the disbursement.
+
+## Domain and infrastructure scope
+
+- The 19 domain tables are defined by `docs/esquema.md`. Domain state, Spanish table naming
+  and one-table-per-migration rules apply to those entities, not framework storage.
+- Preserve standard Laravel infrastructure: `users`, `password_reset_tokens`,
+  `sessions`, cache/queue tables and permission-package tables. Do not add domain
+  `estado` columns or split their existing framework migrations to satisfy domain
+  conventions. The approved user activation field is the boolean `users.active`.
+- Existing infrastructure definitions outside the changed behavior remain intact.
+  In particular, the unchanged indexed, nullable `sessions.user_id` definition is
+  not a request to add a constraint. New or changed FK definitions still require
+  the applicable explicit constraint/deletion policy; domain FKs keep `_id` names.
+- This scope does not exempt infrastructure from security, authorization, secret
+  handling or validation requirements, and does not change GGA's strict mode.
 
 ## Commands
 
@@ -34,7 +53,9 @@ php artisan migrate          # local MySQL container must be running
    stacking `ALTER TABLE` patches. A new `ALTER` migration is only allowed once
    real data exists. `migrate:fresh --seed` must stay clean.
 3. **Money is never a float.** Use `decimal` columns and cast to `decimal:2`.
-   Arithmetic on money must be explicit, not implicit float math.
+   Arithmetic on money must be explicit, not implicit float math. In
+   `app/Dominio`, money uses integer cents through the `Dinero` value object;
+   decimal strings are only the storage and transport boundary (ADR 0002).
 4. **Every Filament resource and every controller action must be authorized.**
    A policy must exist and be enforced. `super_admin` bypass is not a reason to
    skip the policy.
@@ -47,9 +68,9 @@ php artisan migrate          # local MySQL container must be running
 9. **No raw SQL with interpolated values.** Use bindings or the query builder.
 10. **Blade output with `{{ }}`.** `{!! !!}` only for trusted, already-sanitized
     HTML, and that case must be justified in the diff.
-11. **Every entity carries `estado`.** No table is created without it, except
-    append-only logs such as `prestamo_historial`, which are neither edited nor
-    deleted.
+11. **Every domain entity carries `estado`.** No domain table is created without
+    it, except append-only logs such as `prestamo_historial`, which are neither
+    edited nor deleted.
 12. **No physical deletes.** `delete()` and `DROP` on domain rows are forbidden;
     a record is retired by changing its `estado`. Deleting destroys the audit
     trail.
@@ -65,16 +86,69 @@ fixing a feature.
 - `app/Models` — Eloquent models. Relationships and scopes only; no HTTP logic.
 - `app/Filament/Dashboard/Resources` — admin UI. Forms in `form()`, tables in
   `table()`, no business logic.
+- `app/Dominio` — framework-free domain code: enums, value objects, transitions
+  and invariants. It must never import `Illuminate` (ADR 0002).
+- `app/Aplicacion` — application services, one folder per context. `app/Services`
+  moves here slice by slice; both may coexist until a slice migrates its service.
 - `app/Services` — business logic that spans more than one model or touches money.
 - `app/Http/Controllers` — thin: validate, delegate, return.
 - `app/Policies` — Filament Shield policies. Keep them in sync with resources.
-- `database/migrations` — one file per table, final schema only.
+- `database/migrations` — one file per domain table, final schema only; preserve
+  existing framework migration grouping as described above.
 - `docs/adr` — decision records. A domain-model change ships with an ADR, not
   with a comment in the code.
+
+Dependency rule (ADR 0002): `Dominio` depends on nothing; `Aplicacion` may use
+`Dominio` and Eloquent; adapters (`Filament`, `Http`) may use both. Enforced in
+review by `grep -rn "use Illuminate" app/Dominio` and by
+`tests/Unit/Arquitectura/DominioAisladoTest.php`, which must stay empty and green.
 
 Do **not** propose repository patterns, DTO layers, hexagonal ports or a clean
 architecture rewrite as part of an unrelated change. If a structural change is
 needed, it is its own task with its own branch.
+
+## Documentation and work flow
+
+One source per question, never two that can disagree:
+
+| Question | Document |
+|---|---|
+| What did we decide and why? | `docs/adr/` |
+| What is true in the business? | `docs/dominio/` |
+| What do we build and how is it accepted? | `docs/prd/<domain>.md` |
+| In what order and in what state? | `docs/backlog/<domain>.md` |
+| What happened in this session? | `odd/tasks/<slice>.md` |
+
+- `docs/product-backlog.md` is the roadmap (epics and order). The working board
+  lives per domain in `docs/backlog/`.
+- The order is **PRD → backlog → ADR in situ**. The PRD is the requirements
+  intake; the backlog derives from it; the ADR records a decision when the slice
+  needs one, not as a prior phase. A slice with no new decision needs no ADR.
+- One PRD per domain, not per slice. The PRD links to `docs/dominio/` and the
+  ADRs; it never copies their rules.
+- Board states are `por_hacer`, `en_curso`, `terminado`. **One `en_curso` per
+  domain**: a domain with a slice in progress is closed to another session.
+  Different domains may run in parallel.
+- The state changes in the **same commit** as the work it describes.
+- A slice enters `en_curso` only with its PRD acceptance criteria, the `INV-*`
+  it covers, a task file carrying the context pack, and its dependencies
+  resolved.
+- The task file starts with `Leer` / `No leer` / `Decisiones` / `Estado` /
+  `Handoff`. Read only the listed paths: the pack exists to stop each session
+  from re-reading the whole repo.
+- **Do not open an ADR or PRD the task file does not name.** To choose one, scan
+  `docs/adr/README.md` (one line per decision) or the PRD status table; open one,
+  not the whole set. A PRD in `borrador` is read only when its domain enters DoR.
+- Scope is written before implementing. A new business rule discovered in code
+  goes to `docs/dominio/` in the same commit, not to a comment.
+- An ADR is for a durable decision with alternatives: money, schema,
+  concurrency, security or module boundaries. Process lives here in `AGENTS.md`,
+  requirements in the PRD, business truth in `docs/dominio/`. No ADR for a slice
+  that takes no new decision.
+- Diagrams only where they add information: ER in `docs/esquema.md`, state diagrams in
+  `docs/dominio` when an entity has more than three states, sequence only if a
+  multi-actor flow is ambiguous in text. No class, activity, process or use-case
+  diagrams: the code and the text case are the source.
 
 ## Filament
 
@@ -143,5 +217,5 @@ needed, it is its own task with its own branch.
 - Rewriting the app architecture.
 - Changing Docker/Podman configuration of the project.
 - Renaming existing tables or models without a migration plan. The clean-schema
-  baseline in `docs/adr/0001-modelo-de-prestamos.md` is the authorized exception.
+  baseline in `docs/esquema.md` is the authorized exception.
 - Cosmetic refactors of files not touched by the task.

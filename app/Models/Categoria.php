@@ -2,33 +2,30 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Enums\EstadoCategoria;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Categoria extends Model
+class Categoria extends DomainModel
 {
-    use HasFactory;
-
     protected $table = 'categorias';
 
-    protected $fillable = [
-        'nombre_categoria',
-    ];
+    protected $fillable = ['parent_id', 'nombre', 'tipo', 'estado'];
 
-     public function subcategorias()
-         {
-         return $this->hasMany(Subcategoria::class);
-        }
+    protected $casts = ['estado' => EstadoCategoria::class];
 
-
-    public function getNombreCategoriaAttribute($value)
+    public function padre(): BelongsTo
     {
-        return ucfirst($value);
+        return $this->belongsTo(self::class, 'parent_id');
     }
 
-    public function setNombreCategoriaAttribute($value)
+    public function hijas(): HasMany
     {
-        $this->attributes['nombre_categoria'] = strtolower($value);
+        return $this->hasMany(self::class, 'parent_id');
+    }
+
+    protected function retire(): void
+    {
+        $this->estado = EstadoCategoria::Inactiva;
     }
 }
-

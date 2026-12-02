@@ -1,268 +1,167 @@
 <?php
+
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use App\Enums\EstadoRegistro;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Grupo extends Model
+class Grupo extends DomainModel
 {
-    use HasFactory;
+    public const ESTADOS_PRESTAMO_NO_TERMINALES = [
+        'pendiente',
+        'observado',
+        'aprobado',
+        'firmado',
+        'activo',
+    ];
 
-    protected $table = 'grupos'; // Especificando el nombre de la tabla si no sigue las convenciones de Laravel
-    
+    protected $table = 'grupos';
+
     protected $fillable = [
-        'nombre_grupo',
-        'numero_integrantes',
+        'asesor_id',
+        'creado_por_id',
+        'asesor_desde',
+        'asesor_asignado_por_id',
+        'nombre',
         'fecha_registro',
-        'calificacion_grupo',
-        'estado_grupo',
-        'asesor_id', // Relación con Asesor
+        'calificacion',
+        'estado',
     ];
 
-    protected $casts = [
-        'fecha_registro' => 'date',
-    ];
-
-    public function integrantes()
+    protected function casts(): array
     {
-       //  return $this->hasMany(Integrante::class); // Suposición de una relación con una tabla de integrantes
-    }
-
-    public function clientes()
-    {
-        return $this->belongsToMany(Cliente::class, 'grupo_cliente', 'grupo_id', 'cliente_id')
-            ->withTimestamps()
-            ->withPivot('fecha_ingreso', 'fecha_salida', 'rol', 'estado_grupo_cliente')
-            ->whereNull('grupo_cliente.fecha_salida'); // Solo clientes activos
+        return [
+            'asesor_id' => 'integer',
+            'creado_por_id' => 'integer',
+            'asesor_desde' => 'date',
+            'asesor_asignado_por_id' => 'integer',
+            'fecha_registro' => 'date',
+            'estado' => EstadoRegistro::class,
+        ];
     }
 
     /**
-     * Relación para obtener ex-integrantes (clientes que salieron del grupo)
+     * Current members: the membership has not been closed.
      */
-    public function exIntegrantes()
+    public function clientes(): BelongsToMany
     {
         return $this->belongsToMany(Cliente::class, 'grupo_cliente', 'grupo_id', 'cliente_id')
+            ->withPivot(['rol', 'fecha_ingreso', 'fecha_salida', 'estado'])
             ->withTimestamps()
-            ->withPivot('fecha_ingreso', 'fecha_salida', 'rol', 'estado_grupo_cliente')
-            ->whereNotNull('grupo_cliente.fecha_salida'); // Solo ex-integrantes
+            ->whereNull('grupo_cliente.fecha_salida');
     }
 
     /**
-     * Relación para obtener todos los integrantes (activos e inactivos)
+     * Former members: the membership has a fecha_salida.
      */
-    public function todosLosIntegrantes()
+    public function exIntegrantes(): BelongsToMany
     {
         return $this->belongsToMany(Cliente::class, 'grupo_cliente', 'grupo_id', 'cliente_id')
+            ->withPivot(['rol', 'fecha_ingreso', 'fecha_salida', 'estado'])
             ->withTimestamps()
-            ->withPivot('fecha_ingreso', 'fecha_salida', 'rol', 'estado_grupo_cliente');
+            ->whereNotNull('grupo_cliente.fecha_salida');
     }
 
     /**
-     * Verifica si el grupo tiene préstamos activos o pendientes
+     * Every membership row, current and former.
      */
-    public function tienePrestamosActivos(): bool
+    public function todosLosIntegrantes(): BelongsToMany
+    {
+        return $this->belongsToMany(Cliente::class, 'grupo_cliente', 'grupo_id', 'cliente_id')
+            ->withPivot(['rol', 'fecha_ingreso', 'fecha_salida', 'estado'])
+            ->withTimestamps();
+    }
+
+    public function prestamos(): HasMany
+    {
+        return $this->hasMany(Prestamo::class, 'grupo_id');
+    }
+
+    public function asesor(): BelongsTo
+    {
+        return $this->belongsTo(Asesor::class, 'asesor_id');
+    }
+
+    public function creadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'creado_por_id');
+    }
+
+    public function asesorAsignadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'asesor_asignado_por_id');
+    }
+
+    /**
+     * A group with any non-terminal loan cannot change its membership.
+     * Terminal loans (finalizado, rechazado, cancelado) do not block.
+     */
+    public function tienePrestamosNoTerminados(): bool
     {
         return $this->prestamos()
-            ->whereIn('estado', ['Pendiente', 'Aprobado'])
+            ->whereIn('estado', self::ESTADOS_PRESTAMO_NO_TERMINALES)
             ->exists();
     }
 
     /**
-     * Obtiene los nombres de ex-integrantes para mostrar
+     * Legacy name kept for existing callers; it means non-terminal loans.
      */
-    public function getExIntegrantesNombresAttribute()
+    public function tienePrestamosActivos(): bool
     {
-        return $this->exIntegrantes()->with('persona')->get()->map(function($cliente) {
-            $fechaSalida = $cliente->pivot->fecha_salida ? 
-                ' (Salió: ' . \Carbon\Carbon::parse($cliente->pivot->fecha_salida)->format('d/m/Y') . ')' : '';
-            return $cliente->persona->nombre . ' ' . $cliente->persona->apellidos . $fechaSalida;
+        return $this->tienePrestamosNoTerminados();
+    }
+
+    public function getIntegrantesNombresAttribute(): string
+    {
+        return $this->clientes()->with('persona')->get()->map(function (Cliente $cliente): string {
+            return $cliente->persona->nombre.' '.$cliente->persona->apellidos;
+        })->implode(', ');
+    }
+
+    public function getExIntegrantesNombresAttribute(): string
+    {
+        return $this->exIntegrantes()->with('persona')->get()->map(function (Cliente $cliente): string {
+            $fechaSalida = $cliente->pivot->fecha_salida
+                ? ' (Salió: '.Carbon::parse($cliente->pivot->fecha_salida)->format('d/m/Y').')'
+                : '';
+
+            return $cliente->persona->nombre.' '.$cliente->persona->apellidos.$fechaSalida;
         })->implode(', ');
     }
 
     /**
-     * Remueve un cliente del grupo estableciendo fecha de salida
+     * Derived member count. Grupos no longer store numero_integrantes.
      */
-    public function removerCliente($clienteId, $fechaSalida = null)
-    {
-        if ($this->tienePrestamosActivos()) {
-            throw new \Exception('No se puede remover integrantes de un grupo con préstamos activos.');
-        }
-
-        // Verificar que el cliente existe en el grupo (activo)
-        $cliente = $this->clientes()->where('clientes.id', $clienteId)->first();
-        if (!$cliente) {
-            throw new \Exception('El cliente no pertenece a este grupo o ya fue removido.');
-        }
-
-        // Verificar si el cliente es el líder grupal
-        if ($cliente->pivot->rol === 'Líder Grupal') {
-            $integrantesActivos = $this->clientes()->where('clientes.id', '!=', $clienteId)->count();
-            if ($integrantesActivos > 0) {
-                throw new \Exception('No se puede remover al líder grupal. Primero debe asignar un nuevo líder.');
-            }
-        }
-
-        // Actualizar la tabla pivot con fecha de salida
-        $this->todosLosIntegrantes()->updateExistingPivot($clienteId, [
-            'fecha_salida' => $fechaSalida ?? now()->format('Y-m-d'),
-            'estado_grupo_cliente' => 'Inactivo',
-            'updated_at' => now()
-        ]);
-
-        // Verificar si el grupo se queda sin integrantes activos
-        $integrantesActivosRestantes = $this->clientes()->count();
-        if ($integrantesActivosRestantes === 0) {
-            $this->estado_grupo = 'Inactivo';
-        }
-
-        // Actualizar el contador de integrantes
-        $this->numero_integrantes = $integrantesActivosRestantes;
-        $this->save();
-
-        return true;
-    }
-
-    /**
-     * Transfiere un cliente a otro grupo
-     */
-    public function transferirClienteAGrupo($clienteId, $nuevoGrupoId, $fechaSalida = null)
-    {
-        if ($this->tienePrestamosActivos()) {
-            throw new \Exception('No se puede transferir integrantes de un grupo con préstamos activos.');
-        }
-
-        $nuevoGrupo = self::find($nuevoGrupoId);
-        if (!$nuevoGrupo) {
-            throw new \Exception('El grupo destino no existe.');
-        }
-
-        if ($nuevoGrupo->tienePrestamosActivos()) {
-            throw new \Exception('No se puede agregar integrantes a un grupo con préstamos activos.');
-        }
-
-        // Verificar que el cliente existe en el grupo actual (ACTIVO)
-        $cliente = $this->clientes()->where('clientes.id', $clienteId)->first();
-        if (!$cliente) {
-            throw new \Exception('El cliente no pertenece a este grupo o ya fue removido.');
-        }
-
-        // Verificar que el cliente no esté ya ACTIVO en el grupo destino
-        $yaEstaActivoEnDestino = $nuevoGrupo->clientes()->where('clientes.id', $clienteId)->exists();
-        if ($yaEstaActivoEnDestino) {
-            throw new \Exception('El cliente ya pertenece activamente al grupo destino.');
-        }
-
-        // Verificar si el cliente es el líder grupal
-        $esLider = ($cliente->pivot->rol === 'Líder Grupal');
-        if ($esLider) {
-            $integrantesActivos = $this->clientes()->where('clientes.id', '!=', $clienteId)->count();
-            if ($integrantesActivos > 0) {
-                throw new \Exception('No se puede transferir al líder grupal sin antes asignar un nuevo líder.');
-            }
-        }
-
-        $fechaTransferencia = $fechaSalida ?? now()->format('Y-m-d');
-
-        // Actualizar el cliente en el grupo actual (marcar como ex-integrante)
-        $this->todosLosIntegrantes()->updateExistingPivot($clienteId, [
-            'fecha_salida' => $fechaTransferencia,
-            'estado_grupo_cliente' => 'Inactivo',
-            'updated_at' => now()
-        ]);
-
-        // Verificar si el cliente ya estuvo en el grupo destino antes (ex-integrante)
-        $existeEnDestino = $nuevoGrupo->todosLosIntegrantes()->where('clientes.id', $clienteId)->exists();
-        
-        if ($existeEnDestino) {
-            // El cliente ya estuvo en este grupo antes, actualizar su registro a activo
-            $nuevoGrupo->todosLosIntegrantes()->updateExistingPivot($clienteId, [
-                'fecha_ingreso' => $fechaTransferencia,
-                'fecha_salida' => null,
-                'estado_grupo_cliente' => 'Activo',
-                'rol' => 'Miembro',
-                'updated_at' => now()
-            ]);
-        } else {
-            // Es la primera vez que el cliente entra a este grupo
-            $nuevoGrupo->todosLosIntegrantes()->attach($clienteId, [
-                'fecha_ingreso' => $fechaTransferencia,
-                'fecha_salida' => null,
-                'estado_grupo_cliente' => 'Activo',
-                'rol' => 'Miembro',
-                'created_at' => now(),
-                'updated_at' => now()
-            ]);
-        }
-
-        // Verificar si el grupo origen se queda sin integrantes activos
-        $integrantesActivosOrigen = $this->clientes()->count();
-        if ($integrantesActivosOrigen === 0) {
-            $this->estado_grupo = 'Inactivo';
-        }
-
-        // Actualizar contadores
-        $this->numero_integrantes = $integrantesActivosOrigen;
-        $this->save();
-
-        $nuevoGrupo->numero_integrantes = $nuevoGrupo->clientes()->count();
-        $nuevoGrupo->save();
-
-        // Actualizar el asesor del cliente al del nuevo grupo
-        $clienteModel = \App\Models\Cliente::find($clienteId);
-        if ($clienteModel) {
-            $clienteModel->asesor_id = $nuevoGrupo->asesor_id;
-            $clienteModel->save();
-        }
-
-        return true;
-    }
-
-    public function prestamos()
-    {
-        return $this->hasMany(\App\Models\Prestamo::class, 'grupo_id');
-    }
-
-    public function getIntegrantesNombresAttribute()
-    {
-        return $this->clientes()->with('persona')->get()->map(function($cliente) {
-            return $cliente->persona->nombre . ' ' . $cliente->persona->apellidos;
-        })->implode(', ');
-    }
-    
-    public function getNumeroIntegrantesRealAttribute()
+    public function getNumeroIntegrantesRealAttribute(): int
     {
         return $this->clientes()->count();
     }
+
     /**
-     * Sincroniza el estado del grupo según el estado del préstamo principal.
+     * Scope the cartera for the authenticated user. Unknown roles fail closed.
      */
-    public function sincronizarEstadoPorPrestamoPrincipal()
+    public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
     {
-        // Considera solo el préstamo principal (más reciente o con estado relevante)
-        $prestamo = $this->prestamos()->orderByDesc('id')->first();
-        if ($prestamo) {
-            $this->estado_grupo = $prestamo->estado;
-            $this->save();
+        if (! $user->hasActiveAccess()) {
+            return $query->whereRaw('1 = 0');
         }
-    }
 
-    public function asesor()
-    {
-        return $this->belongsTo(Asesor::class);
-    }
-
-    public function scopeVisiblePorUsuario($query, $user)
-    {
         if ($user->hasRole('Asesor')) {
-            $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-            if ($asesor) {
-                return $query->where('asesor_id', $asesor->id);
-            }
-        } elseif ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
-            return $query; // Mostrar todos los grupos
+            $asesorId = Asesor::query()->where('user_id', $user->id)->value('id');
+
+            return $asesorId
+                ? $query->where('grupos.asesor_id', $asesorId)
+                : $query->whereRaw('1 = 0');
         }
 
-        return $query->whereRaw('1 = 0'); // No mostrar nada si no aplica
+        if ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            return $query;
+        }
+
+        return $query->whereRaw('1 = 0');
     }
 }

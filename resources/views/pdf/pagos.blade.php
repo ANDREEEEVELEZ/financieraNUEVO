@@ -8,11 +8,7 @@
         table { width: 100%; border-collapse: collapse; margin-top: 20px; }
         th, td { border: 1px solid #ccc; padding: 4px; text-align: center; }
         th { background: #f0f0f0; }
-
-        .header {
-            text-align: right;
-            font-size: 10px;
-        }
+        .header { text-align: right; font-size: 10px; }
     </style>
 </head>
 <body>
@@ -25,33 +21,36 @@
     <table>
         <thead>
             <tr>
-                <th>Grupo</th>
-                <th>Cuota</th>
-                <th>Tipo de Pago</th>
-                <th>Monto Pagado</th>
+                <th>Prestamo</th>
+                <th>Grupo / Cliente</th>
+                <th>Metodo</th>
+                <th>Monto</th>
                 <th>Fecha de Pago</th>
                 <th>Estado</th>
             </tr>
         </thead>
         <tbody>
         @foreach($pagos as $pago)
+            @php
+                $deudor = $pago->prestamo?->grupo?->nombre
+                    ?? trim(($pago->prestamo?->cliente?->persona?->nombre ?? '') . ' ' . ($pago->prestamo?->cliente?->persona?->apellidos ?? ''));
+            @endphp
             <tr>
-                <td>{{ $pago->cuotaGrupal->prestamo->grupo->nombre_grupo ?? '-' }}</td>
-                <td>{{ $pago->cuotaGrupal->numero_cuota ?? '-' }}</td>
-                <td>{{ ucfirst(str_replace('_', ' + ', $pago->tipo_pago)) }}</td>
-                <td>S/ {{ number_format($pago->monto_pagado, 2) }}</td>
+                <td>#{{ $pago->prestamo_id }}</td>
+                <td>{{ $deudor !== '' ? $deudor : '-' }}</td>
+                <td>{{ ucfirst($pago->metodo) }}</td>
+                <td>S/ {{ $pago->monto }}</td>
                 <td>{{ $pago->fecha_pago ? $pago->fecha_pago->format('d/m/Y') : '-' }}</td>
-                <td>{{ $pago->estado_pago }}</td>
+                <td>{{ ucfirst($pago->estado) }}</td>
             </tr>
         @endforeach
         </tbody>
     </table>
 
-    <!-- Script PHP para numeración de páginas (correcto) -->
-   <script type="text/php">
+    <script type="text/php">
     if (isset($pdf)) {
         $pdf->page_script(function($pageNumber, $pageCount, $pdf, $fontMetrics) {
-            $text = "Página $pageNumber de $pageCount";
+            $text = "Pagina $pageNumber de $pageCount";
             $font = $fontMetrics->getFont('Arial', 'normal');
             $size = 10;
             $x = 500;
@@ -59,6 +58,6 @@
             $pdf->text($x, $y, $text, $font, $size);
         });
     }
-</script>
+    </script>
 </body>
 </html>

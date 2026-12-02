@@ -2,12 +2,20 @@
 
 namespace App\Filament\Dashboard\Resources\GrupoResource\Pages;
 
+use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource;
-use Filament\Actions;
-use Filament\Resources\Pages\ListRecords;
-use App\Models\Grupo;
 use App\Models\Cliente;
-use App\Models\Asesor;
+use App\Models\Grupo;
+use App\Models\GrupoCliente;
+use App\Services\GrupoMembershipService;
+use DomainException;
+use Filament\Actions;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
+use Filament\Resources\Pages\ListRecords;
+use Illuminate\Support\Facades\Gate;
 
 class ListGrupos extends ListRecords
 {
@@ -15,275 +23,198 @@ class ListGrupos extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        $user = request()->user();
-        
-        $actions = [
+        return [
             Actions\CreateAction::make()
                 ->icon('heroicon-o-plus-circle'),
-        ];
-
-        // Solo mostrar acciones de gestión para roles autorizados
-        if ($user && $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Asesor'])) {
-            $actions[] = Actions\Action::make('remover_integrantes_header')
-                ->label('Remover Integrantes')
+            Actions\Action::make('removerIntegrantes')
+                ->label('Remover integrantes')
                 ->icon('heroicon-o-user-minus')
                 ->color('danger')
+                ->visible(fn (): bool => $this->puedeGestionarGrupos())
                 ->form([
-                    \Filament\Forms\Components\Select::make('grupo_seleccionado')
-                        ->label('Seleccionar Grupo')
-                        ->required()
+                    Select::make('grupo_id')
+                        ->label('Grupo')
+                        ->options(fn (): array => $this->gruposGestionables())
                         ->searchable()
-                        ->options(function () use ($user) {
-                            $query = \App\Models\Grupo::where('estado_grupo', 'Activo');
-                            
-                            // Filtrar por asesor si es necesario
-                            if ($user->hasRole('Asesor')) {
-                                $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-                                if ($asesor) {
-                                    $query->where('asesor_id', $asesor->id);
-                                }
-                            }
-                            
-                            return $query->get()
-                                ->filter(function($grupo) {
-                                    return !$grupo->tienePrestamosActivos() && $grupo->clientes()->count() > 0;
-                                })
-                                ->mapWithKeys(function($grupo) {
-                                    return [$grupo->id => $grupo->nombre_grupo . ' (' . $grupo->clientes()->count() . ' integrantes)'];
-                                });
-                        })
-                        ->reactive()
-                        ->afterStateUpdated(function ($state, callable $set) {
-                            if ($state) {
-                                $grupo = \App\Models\Grupo::find($state);
-                                if ($grupo) {
-                                    $opciones = $grupo->clientes()
-                                        ->with('persona')
-                                        ->get()
-                                        ->mapWithKeys(function($cliente) {
-                                            $esLider = $cliente->pivot->rol === 'Líder Grupal' ? ' (LÍDER GRUPAL)' : '';
-                                            return [$cliente->id => $cliente->persona->nombre . ' ' . $cliente->persona->apellidos . ' (DNI: ' . $cliente->persona->DNI . ')' . $esLider];
-                                        });
-                                    $set('clientes_disponibles', $opciones->toArray());
-                                }
-                            }
-                        }),
-                    \Filament\Forms\Components\Select::make('clientes_a_remover')
-                        ->label('Seleccionar integrantes a remover')
+                        ->live()
+                        ->required(),
+                    Select::make('cliente_id')
+                        ->label('Integrantes a remover')
+                        ->live()
+                        ->options(fn (callable $get): array => $this->integrantesDeGrupo($get('grupo_id')))
                         ->multiple()
-                        ->required()
-                        ->options(function (callable $get) {
-                            return $get('clientes_disponibles') ?? [];
-                        })
-                        ->helperText('⚠️ No se puede remover al líder grupal sin antes cambiar el liderazgo')
-                        ->reactive()
-                        ->afterStateUpdated(function ($state, callable $set, callable $get) {
-                            if (!empty($state)) {
-                                $grupoId = $get('grupo_seleccionado');
-                                if ($grupoId) {
-                                    $grupo = \App\Models\Grupo::find($grupoId);
-                                    $lider = $grupo->clientes()->wherePivot('rol', 'Líder Grupal')->first();
-                                    if ($lider && in_array($lider->id, $state)) {
-                                        $integrantesRestantes = $grupo->clientes()->whereNotIn('clientes.id', $state)->count();
-                                        if ($integrantesRestantes > 0) {
-                                            \Filament\Notifications\Notification::make()
-                                                ->danger()
-                                                ->title('No se puede remover al líder grupal')
-                                                ->body('Debe asignar un nuevo líder antes de remover al líder actual')
-                                                ->send();
-                                            $set('clientes_a_remover', array_values(array_diff($state, [$lider->id])));
-                                        }
-                                    }
-                                }
-                            }
-                        }),
-                    \Filament\Forms\Components\Hidden::make('clientes_disponibles'),
-                    \Filament\Forms\Components\DatePicker::make('fecha_salida')
+                        ->searchable()
+                        ->required(),
+                    DatePicker::make('fecha_salida')
                         ->label('Fecha de salida')
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($get('grupo_id'), (array) $get('cliente_id')))
                         ->default(now())
-                        ->required()
-                        ->helperText('Fecha en que el integrante sale del grupo'),
+                        ->required(),
                 ])
-                ->action(function (array $data) {
+                ->action(function (array $data): void {
+                    $grupo = Grupo::findOrFail($data['grupo_id']);
+
+                    Gate::authorize('update', $grupo);
+
                     try {
-                        $grupo = \App\Models\Grupo::find($data['grupo_seleccionado']);
-                        $clientesRemovidosNombres = [];
-                        
-                        foreach ($data['clientes_a_remover'] as $clienteId) {
-                            $cliente = \App\Models\Cliente::with('persona')->find($clienteId);
-                            $clientesRemovidosNombres[] = $cliente->persona->nombre . ' ' . $cliente->persona->apellidos;
-                            
-                            $grupo->removerCliente($clienteId, $data['fecha_salida']);
-                        }
-                        
-                        \Filament\Notifications\Notification::make()
-                            ->success()
-                            ->title('Integrantes removidos exitosamente')
-                            ->body('Se removieron ' . count($data['clientes_a_remover']) . ' integrantes del grupo "' . $grupo->nombre_grupo . '": ' . implode(', ', $clientesRemovidosNombres))
-                            ->send();
-                            
-                    } catch (\Exception $e) {
-                        \Filament\Notifications\Notification::make()
+                        app(GrupoMembershipService::class)->removeMembers($grupo, $data['cliente_id'], $data['fecha_salida']);
+                    } catch (DomainException $exception) {
+                        Notification::make()
                             ->danger()
-                            ->title('Error al remover integrantes')
-                            ->body($e->getMessage())
+                            ->title('No se pudieron remover los integrantes')
+                            ->body($exception->getMessage())
                             ->send();
+
+                        return;
                     }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Integrantes removidos')
+                        ->body('Las membresías se cerraron y quedaron en el historial del grupo.')
+                        ->send();
                 })
                 ->requiresConfirmation()
                 ->modalHeading('Confirmar remoción de integrantes')
-                ->modalDescription('¿Estás seguro de que deseas remover estos integrantes del grupo seleccionado?');
-
-            $actions[] = Actions\Action::make('transferir_integrante_header')
-                ->label('Transferir Integrante')
+                ->modalDescription('¿Estás seguro de que deseas remover los integrantes seleccionados?'),
+            Actions\Action::make('transferirIntegrante')
+                ->label('Transferir integrante')
                 ->icon('heroicon-o-arrow-right-circle')
                 ->color('warning')
+                ->visible(fn (): bool => $this->puedeGestionarGrupos())
                 ->form([
-                    \Filament\Forms\Components\Select::make('grupo_origen')
-                        ->label('Grupo Origen')
-                        ->required()
+                    Select::make('grupo_origen_id')
+                        ->label('Grupo origen')
+                        ->options(fn (): array => $this->gruposGestionables())
                         ->searchable()
-                        ->options(function () use ($user) {
-                            $query = \App\Models\Grupo::where('estado_grupo', 'Activo');
-                            
-                            // Filtrar por asesor si es necesario
-                            if ($user->hasRole('Asesor')) {
-                                $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-                                if ($asesor) {
-                                    $query->where('asesor_id', $asesor->id);
-                                }
-                            }
-                            
-                            return $query->get()
-                                ->filter(function($grupo) {
-                                    return !$grupo->tienePrestamosActivos() && $grupo->clientes()->count() > 0;
-                                })
-                                ->mapWithKeys(function($grupo) {
-                                    return [$grupo->id => $grupo->nombre_grupo . ' (' . $grupo->clientes()->count() . ' integrantes)'];
-                                });
-                        })
-                        ->reactive()
-                        ->afterStateUpdated(function ($state, callable $set) use ($user) {
-                            if ($state) {
-                                $grupo = \App\Models\Grupo::find($state);
-                                if ($grupo) {
-                                    // Actualizar opciones de clientes
-                                    $opcionesClientes = $grupo->clientes()
-                                        ->with('persona')
-                                        ->get()
-                                        ->mapWithKeys(function($cliente) {
-                                            $esLider = $cliente->pivot->rol === 'Líder Grupal' ? ' (LÍDER GRUPAL)' : '';
-                                            return [$cliente->id => $cliente->persona->nombre . ' ' . $cliente->persona->apellidos . ' (DNI: ' . $cliente->persona->DNI . ')' . $esLider];
-                                        });
-                                    $set('clientes_origen_disponibles', $opcionesClientes->toArray());
-                                    
-                                    // Actualizar opciones de grupos destino
-                                    $queryDestino = \App\Models\Grupo::where('id', '!=', $state)
-                                        ->where('estado_grupo', 'Activo');
-                                    
-                                    if ($user->hasRole('Asesor')) {
-                                        $asesor = \App\Models\Asesor::where('user_id', $user->id)->first();
-                                        if ($asesor) {
-                                            $queryDestino->where('asesor_id', $asesor->id);
-                                        }
-                                    }
-                                    
-                                    $opcionesDestino = $queryDestino->get()
-                                        ->filter(function($grupo) {
-                                            return !$grupo->tienePrestamosActivos();
-                                        })
-                                        ->mapWithKeys(function($grupo) {
-                                            return [$grupo->id => $grupo->nombre_grupo . ' (' . $grupo->clientes()->count() . ' integrantes)'];
-                                        });
-                                    $set('grupos_destino_disponibles', $opcionesDestino->toArray());
-                                }
-                            }
-                        }),
-                    \Filament\Forms\Components\Select::make('cliente_a_transferir')
+                        ->live()
+                        ->required(),
+                    Select::make('cliente_id')
                         ->label('Cliente a transferir')
-                        ->required()
-                        ->options(function (callable $get) {
-                            return $get('clientes_origen_disponibles') ?? [];
-                        })
-                        ->helperText('⚠️ Si transfiere al líder grupal, el grupo se quedará sin líder')
-                        ->reactive()
-                        ->afterStateUpdated(function ($state, callable $get) {
-                            if ($state) {
-                                $grupoId = $get('grupo_origen');
-                                if ($grupoId) {
-                                    $grupo = \App\Models\Grupo::find($grupoId);
-                                    $cliente = $grupo->clientes()->where('clientes.id', $state)->first();
-                                    if ($cliente && $cliente->pivot->rol === 'Líder Grupal') {
-                                        $integrantesRestantes = $grupo->clientes()->where('clientes.id', '!=', $state)->count();
-                                        if ($integrantesRestantes > 0) {
-                                            \Filament\Notifications\Notification::make()
-                                                ->warning()
-                                                ->title('Transfiriendo al líder grupal')
-                                                ->body('El grupo se quedará sin líder. Asegúrese de asignar un nuevo líder después.')
-                                                ->send();
-                                        }
-                                    }
-                                }
-                            }
-                        }),
-                    \Filament\Forms\Components\Select::make('grupo_destino')
-                        ->label('Grupo Destino')
-                        ->required()
-                        ->options(function (callable $get) {
-                            return $get('grupos_destino_disponibles') ?? [];
-                        })
-                        ->helperText('Solo se muestran grupos sin préstamos activos'),
-                    \Filament\Forms\Components\Hidden::make('clientes_origen_disponibles'),
-                    \Filament\Forms\Components\Hidden::make('grupos_destino_disponibles'),
-                    \Filament\Forms\Components\DatePicker::make('fecha_transferencia')
+                        ->live()
+                        ->options(fn (callable $get): array => $this->integrantesDeGrupo($get('grupo_origen_id')))
+                        ->searchable()
+                        ->required(),
+                    Select::make('grupo_destino_id')
+                        ->label('Grupo destino')
+                        ->options(fn (callable $get): array => $this->gruposDestino($get('grupo_origen_id')))
+                        ->searchable()
+                        ->required(),
+                    DatePicker::make('fecha_salida')
                         ->label('Fecha de transferencia')
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($get('grupo_origen_id'), (array) $get('cliente_id')))
                         ->default(now())
-                        ->required()
-                        ->helperText('Fecha en que se realiza la transferencia'),
+                        ->required(),
                 ])
-                ->action(function (array $data) {
+                ->action(function (array $data): void {
+                    $origen = Grupo::findOrFail($data['grupo_origen_id']);
+                    $destino = Grupo::findOrFail($data['grupo_destino_id']);
+
+                    Gate::authorize('update', $origen);
+                    Gate::authorize('update', $destino);
+
                     try {
-                        $grupoOrigen = \App\Models\Grupo::find($data['grupo_origen']);
-                        $grupoDestino = \App\Models\Grupo::find($data['grupo_destino']);
-                        $cliente = \App\Models\Cliente::with('persona')->find($data['cliente_a_transferir']);
-                        
-                        $grupoOrigen->transferirClienteAGrupo(
-                            $data['cliente_a_transferir'], 
-                            $data['grupo_destino'], 
-                            $data['fecha_transferencia']
+                        app(GrupoMembershipService::class)->transferMember(
+                            $origen,
+                            $destino,
+                            Cliente::findOrFail($data['cliente_id']),
+                            $data['fecha_salida'],
                         );
-                        
-                        \Filament\Notifications\Notification::make()
-                            ->success()
-                            ->title('Integrante transferido exitosamente')
-                            ->body("El cliente {$cliente->persona->nombre} {$cliente->persona->apellidos} ha sido transferido del grupo \"{$grupoOrigen->nombre_grupo}\" al grupo \"{$grupoDestino->nombre_grupo}\".")
-                            ->send();
-                            
-                    } catch (\Exception $e) {
-                        \Filament\Notifications\Notification::make()
+                    } catch (DomainException $exception) {
+                        Notification::make()
                             ->danger()
-                            ->title('Error al transferir integrante')
-                            ->body($e->getMessage())
+                            ->title('No se pudo transferir al integrante')
+                            ->body($exception->getMessage())
                             ->send();
+
+                        return;
                     }
+
+                    Notification::make()
+                        ->success()
+                        ->title('Integrante transferido')
+                        ->body('La membresía anterior se cerró y se creó una nueva en el grupo destino.')
+                        ->send();
                 })
                 ->requiresConfirmation()
                 ->modalHeading('Confirmar transferencia de integrante')
-                ->modalDescription('¿Estás seguro de que deseas transferir este integrante al grupo seleccionado?');
-        }
-
-        return $actions;
+                ->modalDescription('¿Estás seguro de que deseas transferir este integrante al grupo destino?'),
+        ];
     }
 
-    protected function getTableActions(): array
+    private function puedeGestionarGrupos(): bool
     {
-        return [
-            Actions\Action::make('imprimir_contratos')
-                ->label('Imprimir Contratos')
-                ->icon('heroicon-o-printer')
-                ->color('success')
-                ->url(fn($record) => route('contratos.grupo.imprimir', $record->id))
-                ->openUrlInNewTab(),
-        ];
+        $user = Filament::auth()->user();
+
+        return $user !== null && $user->can('viewAny', Grupo::class);
+    }
+
+    private function gruposGestionables(): array
+    {
+        $user = Filament::auth()->user();
+
+        if ($user === null) {
+            return [];
+        }
+
+        return Grupo::query()
+            ->visiblePorUsuario($user)
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->whereHas('clientes')
+            ->whereDoesntHave('prestamos', fn ($query) => $query
+                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES))
+            ->withCount('clientes')
+            ->orderBy('nombre')
+            ->get()
+            ->mapWithKeys(fn (Grupo $grupo): array => [
+                $grupo->id => "{$grupo->nombre} ({$grupo->clientes_count} integrantes)",
+            ])
+            ->all();
+    }
+
+    private function integrantesDeGrupo(mixed $grupoId): array
+    {
+        $user = Filament::auth()->user();
+
+        if (blank($grupoId) || $user === null) {
+            return [];
+        }
+
+        $grupo = Grupo::query()->visiblePorUsuario($user)->find($grupoId);
+
+        if ($grupo === null) {
+            return [];
+        }
+
+        return $grupo->clientes()
+            ->with('persona')
+            ->get()
+            ->mapWithKeys(function (Cliente $cliente): array {
+                $isLeader = $cliente->pivot->rol === GrupoCliente::ROL_LIDER;
+
+                return [
+                    $cliente->id => GrupoResource::clienteLabel($cliente).($isLeader ? ' (LÍDER)' : ''),
+                ];
+            })
+            ->all();
+    }
+
+    private function gruposDestino(mixed $origenId): array
+    {
+        $user = Filament::auth()->user();
+
+        if (blank($origenId) || $user === null) {
+            return [];
+        }
+
+        return Grupo::query()
+            ->visiblePorUsuario($user)
+            ->whereKeyNot($origenId)
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->whereDoesntHave('prestamos', fn ($query) => $query
+                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES))
+            ->orderBy('nombre')
+            ->pluck('nombre', 'id')
+            ->all();
     }
 }

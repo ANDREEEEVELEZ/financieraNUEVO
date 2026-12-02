@@ -2,107 +2,103 @@
 
 namespace App\Policies;
 
-use App\Models\User;
 use App\Models\Grupo;
-use Illuminate\Auth\Access\HandlesAuthorization;
+use App\Models\User;
 
+/**
+ * Portfolio rules for grupos.
+ *
+ * An advisor only reaches the groups assigned to their own asesor profile.
+ * Operations and credit supervisors see the whole cartera; unknown roles fail
+ * closed. Deletion is never physical: retirement happens through update().
+ */
 class GrupoPolicy
 {
-    use HandlesAuthorization;
+    private const ADMIN_ROLES = ['super_admin', 'Jefe de operaciones', 'Jefe de creditos'];
 
-    /**
-     * Determine whether the user can view any models.
-     */
+    private const CREATE_ROLES = ['super_admin', 'Jefe de operaciones'];
+
     public function viewAny(User $user): bool
     {
-        return $user->can('view_any_grupo');
+        if (! $user->active) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(self::ADMIN_ROLES)) {
+            return true;
+        }
+
+        return $user->hasRole('Asesor') && $user->asesor !== null;
     }
 
-    /**
-     * Determine whether the user can view the model.
-     */
     public function view(User $user, Grupo $grupo): bool
     {
-        return $grupo->asesor_id === $user->id || $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos']);
+        if (! $this->viewAny($user)) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(self::ADMIN_ROLES)) {
+            return true;
+        }
+
+        return $user->asesor !== null && $grupo->asesor_id === $user->asesor->id;
     }
 
-    /**
-     * Determine whether the user can create models.
-     */
     public function create(User $user): bool
     {
-        return $user->can('create_grupo');
+        if (! $user->active) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(self::CREATE_ROLES)) {
+            return true;
+        }
+
+        return $user->hasRole('Asesor') && $user->asesor !== null;
     }
 
-    /**
-     * Determine whether the user can update the model.
-     */
     public function update(User $user, Grupo $grupo): bool
     {
-        return $user->can('update_grupo');
+        return $this->view($user, $grupo);
     }
 
-    /**
-     * Determine whether the user can delete the model.
-     */
     public function delete(User $user, Grupo $grupo): bool
     {
-        return $user->can('delete_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can bulk delete.
-     */
     public function deleteAny(User $user): bool
     {
-        return $user->can('delete_any_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can permanently delete.
-     */
     public function forceDelete(User $user, Grupo $grupo): bool
     {
-        return $user->can('force_delete_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can permanently bulk delete.
-     */
     public function forceDeleteAny(User $user): bool
     {
-        return $user->can('force_delete_any_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can restore.
-     */
     public function restore(User $user, Grupo $grupo): bool
     {
-        return $user->can('restore_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can bulk restore.
-     */
     public function restoreAny(User $user): bool
     {
-        return $user->can('restore_any_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can replicate.
-     */
     public function replicate(User $user, Grupo $grupo): bool
     {
-        return $user->can('replicate_grupo');
+        return false;
     }
 
-    /**
-     * Determine whether the user can reorder.
-     */
     public function reorder(User $user): bool
     {
-        return $user->can('reorder_grupo');
+        return false;
     }
 }

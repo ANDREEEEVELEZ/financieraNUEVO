@@ -2,28 +2,25 @@
 
 namespace App\Filament\Widgets;
 
+use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
+use Filament\Facades\Filament;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
-use App\Models\Asesor;
 
 class ClienteStatsWidget extends BaseWidget
 {
     protected function getStats(): array
     {
-        $user = request()->user();
-        $query = Cliente::query();
+        $user = Filament::auth()->user();
 
-        if ($user->hasRole('Asesor')) {
-            $asesor = Asesor::where('user_id', $user->id)->first();
-            if ($asesor) {
-                $query->where('asesor_id', $asesor->id);
-            }
-        }
+        $query = $user === null
+            ? Cliente::query()->whereRaw('1 = 0')
+            : Cliente::query()->visiblePorUsuario($user);
 
-        $totalClientes = $query->count();
-        $clientesActivos = (clone $query)->where('estado_cliente', 'Activo')->count();
-        $clientesInactivos = (clone $query)->where('estado_cliente', 'Inactivo')->count();
+        $totalClientes = (clone $query)->count();
+        $clientesActivos = (clone $query)->where('estado', EstadoRegistro::Activo->value)->count();
+        $clientesInactivos = (clone $query)->where('estado', EstadoRegistro::Inactivo->value)->count();
 
         return [
             Stat::make('Total Clientes', $totalClientes)

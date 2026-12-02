@@ -1,119 +1,282 @@
 <?php
 
-namespace Tests\Feature;
-
-use App\Models\Grupo;
+use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
-use App\Models\Prestamo;
-use App\Models\Persona;
-use App\Models\Asesor;
-use Tests\TestCase;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Models\Grupo;
+use App\Models\GrupoCliente;
+use App\Services\GrupoMembershipService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\GuardsTestDatabase;
 
-class GestionIntegrantesTest extends TestCase
-{
-    use RefreshDatabase;
+uses(GuardsTestDatabase::class);
 
-    public function test_puede_remover_integrante_sin_prestamos()
-    {
-        // Crear un grupo sin préstamos
-        $grupo = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $cliente = Cliente::factory()->create();
-        
-        // Agregar cliente al grupo
-        $grupo->clientes()->attach($cliente->id, [
-            'fecha_ingreso' => now(),
-            'estado_grupo_cliente' => 'Activo'
-        ]);
-        
-        // Verificar que el cliente está en el grupo
-        $this->assertTrue($grupo->clientes()->where('cliente_id', $cliente->id)->exists());
-        
-        // Remover cliente
-        $resultado = $grupo->removerCliente($cliente->id);
-        
-        // Verificar que se removió correctamente
-        $this->assertTrue($resultado);
-        $this->assertFalse($grupo->clientes()->where('cliente_id', $cliente->id)->exists());
-        $this->assertTrue($grupo->exIntegrantes()->where('cliente_id', $cliente->id)->exists());
+it('rejects departures before entry without changing membership or portfolios', function (string $operation): void {
+    $source = Grupo::factory()->create();
+    $destination = Grupo::factory()->create();
+    $client = Cliente::factory()->create(['asesor_id' => $source->asesor_id]);
+    $membership = $this->service->addMember($source, $client, '2026-02-10');
+    $before = $membership->fresh()->getRawOriginal();
+    $sourceBefore = $source->fresh()->getRawOriginal();
+    $destinationBefore = $destination->fresh()->getRawOriginal();
+    $clientBefore = $client->fresh()->getRawOriginal();
+
+    expect(fn () => $operation === 'remove'
+        ? $this->service->removeMember($source, $client, '2026-02-09')
+        : $this->service->transferMember($source, $destination, $client, '2026-02-09'))
+        ->toThrow(DomainException::class);
+
+    expect($membership->fresh()->getRawOriginal())->toBe($before)
+        ->and($source->fresh()->getRawOriginal())->toBe($sourceBefore)
+        ->and($destination->fresh()->getRawOriginal())->toBe($destinationBefore)
+        ->and($client->fresh()->getRawOriginal())->toBe($clientBefore)
+        ->and(GrupoCliente::where('cliente_id', $client->id)->count())->toBe(1);
+})->with(['remove', 'transfer']);
+
+it('allows departure on the entry date', function (string $operation): void {
+    $source = Grupo::factory()->create();
+    $destination = Grupo::factory()->create();
+    $client = Cliente::factory()->create(['asesor_id' => $source->asesor_id]);
+    $membership = $this->service->addMember($source, $client, '2026-02-10');
+
+    if ($operation === 'remove') {
+        $this->service->removeMember($source, $client, '2026-02-10');
+    } else {
+        $this->service->transferMember($source, $destination, $client, '2026-02-10');
+        expect($destination->clientes()->whereKey($client->id)->exists())->toBeTrue();
     }
 
-    public function test_no_puede_remover_integrante_con_prestamos()
-    {
-        // Crear un grupo con préstamo activo
-        $grupo = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $cliente = Cliente::factory()->create();
-        
-        // Agregar cliente al grupo
-        $grupo->clientes()->attach($cliente->id, [
-            'fecha_ingreso' => now(),
-            'estado_grupo_cliente' => 'Activo'
-        ]);
-        
-        // Crear préstamo activo
-        Prestamo::factory()->create([
-            'grupo_id' => $grupo->id,
-            'estado' => 'Aprobado'
-        ]);
-        
-        // Intentar remover cliente debe fallar
-        $this->expectException(\Exception::class);
-        $this->expectExceptionMessage('No se puede remover integrantes de un grupo con préstamos activos.');
-        
-        $grupo->removerCliente($cliente->id);
+    expect($membership->fresh()->fecha_salida->toDateString())->toBe('2026-02-10')
+        ->and($membership->fresh()->estado)->toBe(EstadoRegistro::Inactivo);
+})->with(['remove', 'transfer']);
+
+beforeEach(function (): void {
+    $this->service = app(GrupoMembershipService::class);
+    $this->productoId = DB::table('producto_financiero')->insertGetId([
+        'codigo' => 'PRD-'.Str::random(6),
+        'nombre' => 'Grupal Emprendedor',
+        'tipo' => 'grupal',
+        'tasa_interes' => 3.5,
+        'tasa_mora' => 1.0,
+        'frecuencia_pago' => 'mensual',
+        'plazo_min_cuotas' => 8,
+        'plazo_max_cuotas' => 16,
+        'monto_min' => 500,
+        'monto_max' => 5000,
+        'integrantes_min' => 4,
+        'integrantes_max' => 6,
+        'max_prestamos_activos_por_cliente' => 1,
+        'vigencia_desde' => '2026-01-01',
+        'periodo_tasa_interes' => 'mensual',
+        'estado' => 'activo',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+});
+
+it('puede remover integrante sin prestamos', function (): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupo, $cliente);
+
+    $this->assertTrue($grupo->clientes()->where('clientes.id', $cliente->id)->exists());
+
+    $membership = $this->service->removeMember($grupo, $cliente);
+
+    $this->assertFalse($grupo->clientes()->where('clientes.id', $cliente->id)->exists());
+    $this->assertTrue($grupo->exIntegrantes()->where('clientes.id', $cliente->id)->exists());
+    $this->assertSame(EstadoRegistro::Inactivo, $membership->fresh()->estado);
+    $this->assertNotNull($membership->fresh()->fecha_salida);
+    $this->assertSame(EstadoRegistro::Inactivo, $grupo->fresh()->estado);
+});
+
+it('no puede remover integrante con prestamo no terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupo, $cliente);
+    $this->newLoan($grupo, $estado);
+
+    $this->expectException(DomainException::class);
+    $this->expectExceptionMessage('No se puede remover integrantes de un grupo con préstamos activos.');
+
+    $this->service->removeMember($grupo, $cliente);
+})->with('nonTerminalLoanStates');
+
+it('puede remover integrante con prestamo terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupo, $cliente);
+    $this->newLoan($grupo, $estado);
+
+    $this->service->removeMember($grupo, $cliente);
+
+    $this->assertFalse($grupo->clientes()->where('clientes.id', $cliente->id)->exists());
+})->with('terminalLoanStates');
+
+dataset('nonTerminalLoanStates', array_map(fn (string $estado): array => [$estado], [
+    'pendiente',
+    'observado',
+    'aprobado',
+    'firmado',
+    'activo',
+]));
+
+dataset('terminalLoanStates', array_map(fn (string $estado): array => [$estado], [
+    'finalizado',
+    'rechazado',
+    'cancelado',
+]));
+
+it('puede transferir integrante sin prestamos', function (): void {
+    $grupoOrigen = Grupo::factory()->create();
+    $grupoDestino = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupoOrigen, $cliente);
+
+    $membership = $this->service->transferMember($grupoOrigen, $grupoDestino, $cliente);
+
+    $this->assertFalse($grupoOrigen->clientes()->where('clientes.id', $cliente->id)->exists());
+    $this->assertTrue($grupoOrigen->exIntegrantes()->where('clientes.id', $cliente->id)->exists());
+    $this->assertTrue($grupoDestino->clientes()->where('clientes.id', $cliente->id)->exists());
+    $this->assertSame($grupoDestino->id, $membership->grupo_id);
+    $this->assertSame(EstadoRegistro::Activo, $membership->fresh()->estado);
+    $this->assertSame($grupoDestino->asesor_id, $cliente->fresh()->asesor_id);
+});
+
+it('transferencia falla si el destino ya tiene al integrante', function (): void {
+    $grupoOrigen = Grupo::factory()->create();
+    $grupoDestino = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupoOrigen, $cliente);
+
+    GrupoCliente::create([
+        'grupo_id' => $grupoDestino->id,
+        'cliente_id' => $cliente->id,
+        'rol' => GrupoCliente::ROL_MIEMBRO,
+        'fecha_ingreso' => now()->toDateString(),
+        'fecha_salida' => null,
+        'estado' => EstadoRegistro::Activo,
+    ]);
+
+    try {
+        $this->service->transferMember($grupoOrigen, $grupoDestino, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('El cliente ya pertenece activamente al grupo destino.', $exception->getMessage());
     }
 
-    public function test_puede_transferir_integrante_sin_prestamos()
-    {
-        // Crear dos grupos sin préstamos
-        $grupoOrigen = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $grupoDestino = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        $cliente = Cliente::factory()->create();
-        
-        // Agregar cliente al grupo origen
-        $grupoOrigen->clientes()->attach($cliente->id, [
-            'fecha_ingreso' => now(),
-            'estado_grupo_cliente' => 'Activo'
-        ]);
-        
-        // Transferir cliente
-        $resultado = $grupoOrigen->transferirClienteAGrupo($cliente->id, $grupoDestino->id);
-        
-        // Verificar transferencia
-        $this->assertTrue($resultado);
-        $this->assertFalse($grupoOrigen->clientes()->where('cliente_id', $cliente->id)->exists());
-        $this->assertTrue($grupoOrigen->exIntegrantes()->where('cliente_id', $cliente->id)->exists());
-        $this->assertTrue($grupoDestino->clientes()->where('cliente_id', $cliente->id)->exists());
+    $this->assertTrue($grupoOrigen->clientes()->where('clientes.id', $cliente->id)->exists());
+});
+
+it('transferencia falla si el destino tiene prestamo no terminal', function (): void {
+    $grupoOrigen = Grupo::factory()->create();
+    $grupoDestino = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+
+    $this->service->addMember($grupoOrigen, $cliente);
+    $this->newLoan($grupoDestino, 'aprobado');
+
+    $this->expectException(DomainException::class);
+    $this->expectExceptionMessage('No se puede agregar integrantes a un grupo con préstamos activos.');
+
+    $this->service->transferMember($grupoOrigen, $grupoDestino, $cliente);
+});
+
+it('detecta solo prestamos no terminales', function (): void {
+    $grupo = Grupo::factory()->create();
+    $prestamoId = $this->newLoan($grupo, 'pendiente');
+
+    foreach (['pendiente', 'observado', 'aprobado', 'firmado', 'activo'] as $estado) {
+        DB::table('prestamos')->where('id', $prestamoId)->update(['estado' => $estado]);
+
+        $this->assertTrue($grupo->tienePrestamosNoTerminados(), "{$estado} should block membership changes");
+        $this->assertTrue($grupo->tienePrestamosActivos(), "{$estado} should keep the legacy name in sync");
     }
 
-    public function test_detecta_prestamos_activos_correctamente()
-    {
-        $grupo = Grupo::factory()->create(['estado_grupo' => 'Activo']);
-        
-        // Sin préstamos
-        $this->assertFalse($grupo->tienePrestamosActivos());
-        
-        // Con préstamo pendiente
-        Prestamo::factory()->create([
-            'grupo_id' => $grupo->id,
-            'estado' => 'Pendiente'
-        ]);
-        $this->assertTrue($grupo->tienePrestamosActivos());
-        
-        // Limpiar y probar con préstamo aprobado
-        $grupo->prestamos()->delete();
-        Prestamo::factory()->create([
-            'grupo_id' => $grupo->id,
-            'estado' => 'Aprobado'
-        ]);
-        $this->assertTrue($grupo->tienePrestamosActivos());
-        
-        // Con préstamo finalizado no debe bloquear
-        $grupo->prestamos()->delete();
-        Prestamo::factory()->create([
-            'grupo_id' => $grupo->id,
-            'estado' => 'Finalizado'
-        ]);
-        $this->assertFalse($grupo->tienePrestamosActivos());
+    foreach (['finalizado', 'rechazado', 'cancelado'] as $estado) {
+        DB::table('prestamos')->where('id', $prestamoId)->update(['estado' => $estado]);
+
+        $this->assertFalse($grupo->tienePrestamosNoTerminados(), "{$estado} should not block membership changes");
+        $this->assertFalse($grupo->tienePrestamosActivos(), "{$estado} should not block membership changes");
     }
-}
+});
+
+it('no puede agregar integrante con prestamo no terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+    $this->newLoan($grupo, $estado);
+
+    try {
+        $this->service->addMember($grupo, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede agregar integrantes a un grupo con préstamos activos.', $exception->getMessage());
+    }
+
+    $this->assertSame(0, $grupo->todosLosIntegrantes()->count());
+})->with('nonTerminalLoanStates');
+
+it('permite agregar integrante con prestamo terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+    $this->newLoan($grupo, $estado);
+
+    $membership = $this->service->addMember($grupo, $cliente);
+
+    $this->assertSame(EstadoRegistro::Activo, $membership->fresh()->estado);
+    $this->assertTrue($grupo->clientes()->where('clientes.id', $cliente->id)->exists());
+})->with('terminalLoanStates');
+
+it('rechaza agregar dos veces al mismo integrante', function (): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create();
+    $this->service->addMember($grupo, $cliente);
+
+    try {
+        $this->service->addMember($grupo, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('El cliente ya pertenece a este grupo.', $exception->getMessage());
+    }
+
+    $this->assertSame(1, $grupo->todosLosIntegrantes()->count());
+});
+
+it('retira el grupo cerrando al líder después de los demás integrantes', function (): void {
+    $grupo = Grupo::factory()->create();
+    $lider = Cliente::factory()->create();
+    $miembro = Cliente::factory()->create();
+    $this->service->addMember($grupo, $lider, '2026-02-01', GrupoCliente::ROL_LIDER);
+    $this->service->addMember($grupo, $miembro, '2026-02-01');
+
+    $this->assertTrue($this->service->retireGroup($grupo));
+    $this->assertSame(EstadoRegistro::Inactivo, $grupo->fresh()->estado);
+    $this->assertSame(0, $grupo->clientes()->count());
+    $this->assertSame(2, $grupo->exIntegrantes()->count());
+    $this->assertSame(GrupoCliente::ROL_LIDER, $grupo->exIntegrantes()->where('clientes.id', $lider->id)->firstOrFail()->pivot->rol);
+    $this->assertFalse($this->service->retireGroup($grupo->fresh()));
+});
+
+it('reasigna el asesor del grupo y sus integrantes actuales sin alterar el historial', function (): void {
+    $grupo = Grupo::factory()->create();
+    $destino = Grupo::factory()->create();
+    $actual = Cliente::factory()->create();
+    $anterior = Cliente::factory()->create();
+    $this->service->addMember($grupo, $anterior);
+    $this->service->removeMember($grupo, $anterior);
+    $grupo->update(['estado' => EstadoRegistro::Activo]);
+    $this->service->addMember($grupo, $actual);
+    $asesorAnterior = $anterior->fresh()->asesor_id;
+
+    $this->service->changeAdvisor($grupo, $destino->asesor_id);
+
+    $this->assertSame($destino->asesor_id, $grupo->fresh()->asesor_id);
+    $this->assertSame($destino->asesor_id, $actual->fresh()->asesor_id);
+    $this->assertSame($asesorAnterior, $anterior->fresh()->asesor_id);
+    $this->assertSame(1, $grupo->exIntegrantes()->count());
+});

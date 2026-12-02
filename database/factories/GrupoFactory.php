@@ -1,9 +1,10 @@
 <?php
 
 namespace Database\Factories;
-use App\Models\Grupo;
-use App\Models\Asesor;
 
+use App\Enums\EstadoRegistro;
+use App\Models\Asesor;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -11,20 +12,17 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class GrupoFactory extends Factory
 {
-    /**
-     * Define the model's default state.
-     *
-     * @return array<string, mixed>
-     */
     public function definition(): array
     {
         return [
-            'nombre_grupo' => 'Grupo ' . rand(1, 1000),
-            'numero_integrantes' => $this->faker->numberBetween(3, 10),
-            'fecha_registro'=> now()->toDateString(),
-            'calificacion_grupo' => $this->faker->randomFloat(2, 0, 10),
-            'estado_grupo'=> fake()->randomElement(['activo', 'inactivo']),
             'asesor_id' => Asesor::factory(),
+            'creado_por_id' => User::factory(),
+            'asesor_desde' => now()->toDateString(),
+            'asesor_asignado_por_id' => null,
+            'nombre' => 'Grupo '.$this->faker->unique()->numberBetween(1, 100000),
+            'fecha_registro' => now()->toDateString(),
+            'calificacion' => (string) $this->faker->numberBetween(1, 10),
+            'estado' => EstadoRegistro::Activo->value,
         ];
     }
 }

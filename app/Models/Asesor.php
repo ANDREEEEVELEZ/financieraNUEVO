@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
-class Asesor extends Model
+class Asesor extends DomainModel
 {
-    use HasFactory;
-
     protected $table = 'asesores';
 
     protected $fillable = [
@@ -16,26 +17,66 @@ class Asesor extends Model
         'user_id',
         'codigo_asesor',
         'fecha_ingreso',
-        'estado_asesor',
+        'estado',
     ];
 
-    // Relaciones con tablas
-    public function persona()
+    protected function casts(): array
     {
-        return $this->belongsTo(Persona::class);
+        return [
+            'persona_id' => 'integer',
+            'user_id' => 'integer',
+            'fecha_ingreso' => 'date',
+            'estado' => EstadoRegistro::class,
+        ];
     }
 
-    public function user()
+    public function persona(): BelongsTo
+    {
+        return $this->belongsTo(Persona::class, 'persona_id');
+    }
+
+    public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
     }
-    
-    public function grupos()
+
+    public function grupos(): HasMany
     {
         return $this->hasMany(Grupo::class);
     }
-    public function clientes()
+
+    public function clientes(): HasMany
     {
         return $this->hasMany(Cliente::class);
+    }
+
+    /**
+     * Memberships of the groups owned by this advisor.
+     *
+     * Used to derive the current member count without loading every row.
+     */
+    public function membresias(): HasManyThrough
+    {
+        return $this->hasManyThrough(GrupoCliente::class, Grupo::class, 'asesor_id', 'grupo_id');
+    }
+
+    /**
+     * Scope the cartera for the authenticated user. Unknown roles fail closed.
+     */
+    public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
+    {
+        if (! $user->hasActiveAccess()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->hasRole('Asesor')) {
+            return $query->where('asesores.user_id', $user->id);
+        }
+
+        if ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            return $query;
+        }
+
+        return $query->whereRaw('1 = 0');
     }
 }

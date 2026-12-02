@@ -2,13 +2,14 @@
 
 namespace Database\Factories;
 
-use Illuminate\Database\Eloquent\Factories\Factory;
-use App\Models\Prestamo;
 use App\Models\Cliente;
 use App\Models\Grupo;
+use App\Models\Prestamo;
+use App\Models\ProductoFinanciero;
+use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\Prestamo>
+ * @extends Factory<Prestamo>
  */
 class PrestamoFactory extends Factory
 {
@@ -17,22 +18,61 @@ class PrestamoFactory extends Factory
     public function definition(): array
     {
         return [
-            'grupo_id' => Grupo::factory(),
-            'tasa_interes' => $this->faker->randomFloat(2, 2, 10),
-            'monto_prestado_total' => $this->faker->randomFloat(2, 500, 5000),
-            'monto_devolver' => $this->faker->randomFloat(2, 600, 6000),
-            'cantidad_cuotas' => $this->faker->numberBetween(4, 12),
-            'fecha_prestamo' => now()->toDateString(),
-            'frecuencia' => $this->faker->randomElement(['semanal', 'quincenal', 'mensual']),
-            'estado' => $this->faker->randomElement(['Pendiente', 'Aprobado', 'Rechazado']),
-            'calificacion' => $this->faker->randomFloat(2, 0, 10),
+            'producto_financiero_id' => ProductoFinanciero::factory(),
+            'grupo_id' => fn () => Grupo::factory()->create(['nombre' => 'Grupo de prueba', 'calificacion' => null])->id,
+            'cliente_id' => null,
+            'asesor_id' => fn (array $attributes) => $attributes['grupo_id'] !== null
+                ? (int) Grupo::query()->findOrFail($attributes['grupo_id'])->asesor_id
+                : (int) Cliente::query()->findOrFail($attributes['cliente_id'])->asesor_id,
+            'asesor_origen_id' => fn (array $attributes) => $attributes['asesor_id'],
+            'tipo' => 'grupal',
+            'monto_solicitado' => '1000.00',
+            'monto_aprobado' => null,
+            'monto_final' => null,
+            'tasa_interes' => '5.000',
+            'tasa_mora' => '1.500',
+            'frecuencia_pago' => 'semanal',
+            'periodo_tasa_interes' => 'semanal',
+            'tipo_calculo_interes' => 'flat',
+            'numero_cuotas' => 8,
+            'fecha_solicitud' => now()->toDateString(),
+            'fecha_aprobacion' => null,
+            'fecha_firma' => null,
+            'fecha_desembolso' => null,
+            'origen' => null,
+            'prestamo_origen_id' => null,
+            'estado' => 'pendiente',
         ];
     }
 
     public function aprobado(): static
     {
         return $this->state([
-            'estado' => 'Aprobado',
+            'estado' => 'aprobado',
+            'monto_aprobado' => '1000.00',
+            'fecha_aprobacion' => now()->toDateString(),
+        ]);
+    }
+
+    public function activo(): static
+    {
+        return $this->state([
+            'estado' => 'activo',
+            'monto_aprobado' => '1000.00',
+            'monto_final' => '1000.00',
+            'fecha_aprobacion' => now()->toDateString(),
+            'fecha_firma' => now()->toDateString(),
+            'fecha_desembolso' => now()->toDateString(),
+        ]);
+    }
+
+    public function individual(): static
+    {
+        return $this->state([
+            'tipo' => 'individual',
+            'grupo_id' => null,
+            'cliente_id' => fn () => Cliente::factory()->create()->id,
+            'producto_financiero_id' => ProductoFinanciero::factory()->individual(),
         ]);
     }
 }

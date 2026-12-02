@@ -1,7 +1,6 @@
 <?php
 
-test('the application returns a successful response', function () {
-    $response = $this->get('/');
-
-    $response->assertStatus(200);
+test('the root path redirects to the dashboard login', function (): void {
+    $this->get('/')
+        ->assertRedirect(route('filament.dashboard.auth.login'));
 });

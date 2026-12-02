@@ -1,10 +1,12 @@
 <?php
 
 namespace Database\Factories;
-use App\Models\Asesor;
-use App\Models\Cliente;
-use App\Models\Persona;
 
+use App\Enums\Elegibilidad;
+use App\Enums\EstadoRegistro;
+use App\Models\Asesor;
+use App\Models\Persona;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -12,23 +14,25 @@ use Illuminate\Database\Eloquent\Factories\Factory;
  */
 class ClienteFactory extends Factory
 {
-    /**
-     * Define the model's default state.
-     *
-     * @return array<string, mixed>
-     */
     public function definition(): array
     {
         return [
-             'persona_id' => Persona::factory(),
-            'infocorp' => $this->faker->boolean(),
+            'persona_id' => Persona::factory(),
+            'asesor_id' => Asesor::factory(),
+            'creado_por_id' => User::factory(),
+            'asesor_desde' => now()->toDateString(),
+            'asesor_asignado_por_id' => null,
+            'infocorp' => $this->faker->randomElement(['normal', 'regular', 'dudoso']),
             'ciclo' => $this->faker->numberBetween(1, 5),
+            'elegibilidad' => Elegibilidad::Apto->value,
+            'motivo_no_apto' => null,
+            'castigo_hasta' => null,
+            'elegibilidad_por_id' => null,
+            'elegibilidad_en' => null,
             'condicion_vivienda' => $this->faker->randomElement(['propia', 'alquilada', 'familiar']),
             'actividad' => $this->faker->word(),
-            'condicion_personal' => $this->faker->randomElement(['PEP', 'Capacitado','Iletrado']),
-            'estado_cliente' => $this->faker->randomElement(['activo', 'inactivo']),
-            'asesor_id' => Asesor::factory(),
-
+            'condicion_personal' => $this->faker->randomElement(['PEP', 'Capacitado', 'Iletrado']),
+            'estado' => EstadoRegistro::Activo->value,
         ];
     }
 }

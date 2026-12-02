@@ -1,27 +1,26 @@
 <?php
 
 namespace Database\Factories;
-use App\Models\CuotasGrupales;
-use App\Models\Mora;
 
+use App\Models\CuotaIndividual;
+use App\Models\Mora;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\Mora>
+ * @extends Factory<Mora>
  */
 class MoraFactory extends Factory
 {
-    /**
-     * Define the model's default state.
-     *
-     * @return array<string, mixed>
-     */
+    protected $model = Mora::class;
+
     public function definition(): array
     {
         return [
-             'cuota_grupal_id' => CuotasGrupales::factory(),
-            'estado_mora' => $this->faker->randomElement(['pendiente', 'pagada','parcialmente_pagada']),
-            'fecha_atraso' => now()->toDateString(),
+            'cuota_individual_id' => CuotaIndividual::factory(),
+            'dias_atraso' => 0,
+            'monto_mora' => '0.00',
+            'fecha_calculo' => now()->toDateString(),
+            'estado' => 'pendiente',
         ];
     }
 }

@@ -2,127 +2,111 @@
 
 namespace App\Filament\Dashboard\Pages;
 
-use Filament\Pages\Page;
+use App\Models\Asesor;
 use App\Models\Mora;
-use App\Models\CuotasGrupales;
+use Filament\Pages\Page;
 
 class Moras extends Page
 {
     protected static ?string $navigationIcon = 'heroicon-o-exclamation-circle';
+
     protected static string $view = 'filament.dashboard.pages.mora';
-    protected static ?string $title = 'Gestión de Moras';
+
+    protected static ?string $title = 'Gestion de moras';
+
     protected static ?int $navigationSort = 5;
 
+    /**
+     * Read-only snapshot of persisted mora rows. This page never updates,
+     * creates or recalculates mora while handling a GET request.
+     */
     public function getViewData(): array
     {
+        $user = request()->user();
+        $query = Mora::query()->with([
+            'cuotaIndividual.participacion.prestamo.grupo',
+            'cuotaIndividual.participacion.cliente.persona',
+        ]);
 
-        CuotasGrupales::where('estado_cuota_grupal', 'vigente')
-            ->where('estado_pago', '!=', 'pagado')
-            ->whereDate('fecha_vencimiento', '<', now())
-            ->update(['estado_cuota_grupal' => 'mora']);
+        if ($user->hasRole('Asesor')) {
+            $asesorId = Asesor::query()->where('user_id', $user->id)->value('id');
 
-        $cuotasEnMora = CuotasGrupales::with('prestamo.grupo')
-            ->where('estado_cuota_grupal', 'mora')
-            ->get();
-
-        foreach ($cuotasEnMora as $cuota) {
-            $diasAtraso = now()->isAfter($cuota->fecha_vencimiento)
-                ? now()->diffInDays($cuota->fecha_vencimiento)
-                : 0;
-
-
-            $moraExistente = Mora::where('cuota_grupal_id', $cuota->id)->first();
-
-
-            if (!$moraExistente || $moraExistente->estado_mora !== 'pagada') {
-                $montoMora = Mora::calcularMontoMora($cuota, now(), $moraExistente->estado_mora ?? 'pendiente');
-
-                Mora::updateOrCreate(
-                    ['cuota_grupal_id' => $cuota->id],
-                    [
-                        'fecha_atraso' => now(),
-                        'monto_mora' => $montoMora,
-                        'estado_mora' => $moraExistente->estado_mora ?? 'pendiente',
-                    ]
-                );
+            if ($asesorId === null) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereHas('cuotaIndividual.participacion.prestamo', function ($prestamoQuery) use ($asesorId): void {
+                    $prestamoQuery->where(function ($scope) use ($asesorId): void {
+                        $scope->where('asesor_id', $asesorId)
+                            ->orWhereHas('grupo', fn ($grupoQuery) => $grupoQuery->where('asesor_id', $asesorId));
+                    });
+                });
             }
+        } elseif (! $user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            $query->whereRaw('1 = 0');
         }
 
-        $user = request()->user();
-        $query = CuotasGrupales::with(['mora', 'prestamo.grupo'])
-            ->whereHas('mora', function ($moraQuery) use ($user) {
-                $moraQuery->where(function ($subQuery) use ($user) {
-                    $subQuery->visiblePorUsuario($user);
-                });
-            });
-
-
-        $query = $this->aplicarFiltros($query);
+        $this->aplicarFiltros($query);
 
         return [
-            'cuotas_mora' => $query->get(),
-            'filtros_activos' => $this->obtenerFiltrosActivos()
+            'moras' => $query->orderByDesc('fecha_calculo')->get(),
+            'filtros_activos' => $this->obtenerFiltrosActivos(),
         ];
     }
 
-    private function aplicarFiltros($query)
+    private function aplicarFiltros($query): void
     {
-
         if (request('grupo')) {
-            $query->whereHas('prestamo.grupo', function($q) {
-                $q->where('nombre_grupo', 'like', '%' . request('grupo') . '%');
+            $grupo = request()->string('grupo')->toString();
+
+            $query->whereHas('cuotaIndividual.participacion.prestamo.grupo', function ($grupoQuery) use ($grupo): void {
+                $grupoQuery->where('nombre', 'like', '%'.$grupo.'%');
             });
         }
-
 
         if (request('desde')) {
-            $query->whereDate('fecha_vencimiento', '>=', request('desde'));
-        }
-        if (request('hasta')) {
-            $query->whereDate('fecha_vencimiento', '<=', request('hasta'));
+            $query->whereHas('cuotaIndividual', fn ($cuotaQuery) => $cuotaQuery->whereDate('fecha_vencimiento', '>=', request()->date('desde')));
         }
 
+        if (request('hasta')) {
+            $query->whereHas('cuotaIndividual', fn ($cuotaQuery) => $cuotaQuery->whereDate('fecha_vencimiento', '<=', request()->date('hasta')));
+        }
 
         if (request('monto') && is_numeric(request('monto'))) {
-            $query->whereHas('mora', function($q) {
-                $q->whereRaw('ABS(monto_mora_calculado) >= ?', [floatval(request('monto'))]);
-            });
+            $query->where('monto_mora', '>=', (string) request('monto'));
         }
 
-        if (request('estado_mora') && request('estado_mora') !== '') {
-            $estadosValidos = ['pendiente', 'pagada', 'parcialmente_pagada'];
-            if (in_array(request('estado_mora'), $estadosValidos)) {
-                $query->whereHas('mora', function($q) {
-                    $estado = request('estado_mora');
-                   
-                    if ($estado === 'parcial') {
-                        $estado = 'parcialmente_pagada';
-                    }
-                    $q->where('estado_mora', $estado);
-                });
-            }
+        $estado = request('estado_mora');
+
+        if ($estado === 'parcial') {
+            $estado = 'parcialmente_pagada';
         }
 
-        return $query;
+        if (in_array($estado, ['pendiente', 'pagada', 'parcialmente_pagada'], true)) {
+            $query->where('estado', $estado);
+        }
     }
 
-    private function obtenerFiltrosActivos()
+    private function obtenerFiltrosActivos(): array
     {
         $filtros = [];
 
         if (request('grupo')) {
-            $filtros[] = 'Grupo: ' . request('grupo');
+            $filtros[] = 'Grupo: '.request('grupo');
         }
 
         if (request('desde') || request('hasta')) {
             $fechas = [];
-            if (request('desde')) $fechas[] = 'desde ' . request('desde');
-            if (request('hasta')) $fechas[] = 'hasta ' . request('hasta');
-            $filtros[] = 'Fechas: ' . implode(' ', $fechas);
+            if (request('desde')) {
+                $fechas[] = 'desde '.request('desde');
+            }
+            if (request('hasta')) {
+                $fechas[] = 'hasta '.request('hasta');
+            }
+            $filtros[] = 'Fechas: '.implode(' ', $fechas);
         }
 
         if (request('monto')) {
-            $filtros[] = 'Monto mínimo: S/ ' . number_format(request('monto'), 2);
+            $filtros[] = 'Monto minimo: S/ '.\App\Support\Money::decimal(\App\Support\Money::cents(request('monto')));
         }
 
         if (request('estado_mora')) {
@@ -130,9 +114,9 @@ class Moras extends Page
                 'pendiente' => 'Pendiente',
                 'pagada' => 'Pagada',
                 'parcial' => 'Parcial',
-                'parcialmente_pagada' => 'Parcialmente Pagada'
+                'parcialmente_pagada' => 'Parcialmente pagada',
             ];
-            $filtros[] = 'Estado: ' . ($estados[request('estado_mora')] ?? request('estado_mora'));
+            $filtros[] = 'Estado: '.($estados[request('estado_mora')] ?? request('estado_mora'));
         }
 
         return $filtros;

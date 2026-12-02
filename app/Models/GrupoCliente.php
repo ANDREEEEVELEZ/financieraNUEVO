@@ -2,39 +2,54 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class GrupoCliente extends Model
+class GrupoCliente extends DomainModel
 {
-    use HasFactory;
+    public const ROL_LIDER = 'lider';
 
-    // Tabla asociada
+    public const ROL_MIEMBRO = 'miembro';
+
     protected $table = 'grupo_cliente';
 
-    // Atributos 
     protected $fillable = [
         'grupo_id',
         'cliente_id',
+        'rol',
         'fecha_ingreso',
         'fecha_salida',
-        'rol',
-        'estado_grupo_cliente',
+        'estado',
     ];
 
-    /**
-     * Relación: un GrupoCliente pertenece a un grupo.
-     */
-    public function grupo()
+    protected function casts(): array
     {
-        return $this->belongsTo(Grupo::class);
+        return [
+            'grupo_id' => 'integer',
+            'cliente_id' => 'integer',
+            'fecha_ingreso' => 'date',
+            'fecha_salida' => 'date',
+            'estado' => EstadoRegistro::class,
+        ];
     }
 
-    /**
-     * Relación: un GrupoCliente pertenece a un cliente.
-     */
-    public function cliente()
+    public function grupo(): BelongsTo
     {
-        return $this->belongsTo(Cliente::class);
+        return $this->belongsTo(Grupo::class, 'grupo_id');
+    }
+
+    public function cliente(): BelongsTo
+    {
+        return $this->belongsTo(Cliente::class, 'cliente_id');
+    }
+
+    public function isLeader(): bool
+    {
+        return (string) $this->rol === self::ROL_LIDER;
+    }
+
+    public function isActive(): bool
+    {
+        return $this->fecha_salida === null && $this->estado === EstadoRegistro::Activo;
     }
 }
