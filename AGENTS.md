@@ -100,7 +100,8 @@ fixing a feature.
 
 Dependency rule (ADR 0002): `Dominio` depends on nothing; `Aplicacion` may use
 `Dominio` and Eloquent; adapters (`Filament`, `Http`) may use both. Enforced in
-review by `grep -rn "use Illuminate" app/Dominio`, which must stay empty.
+review by `grep -rn "use Illuminate" app/Dominio` and by
+`tests/Unit/Arquitectura/DominioAisladoTest.php`, which must stay empty and green.
 
 Do **not** propose repository patterns, DTO layers, hexagonal ports or a clean
 architecture rewrite as part of an unrelated change. If a structural change is
