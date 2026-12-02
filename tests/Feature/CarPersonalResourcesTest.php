@@ -130,14 +130,16 @@ it('muestra al asesor sólo su fila en el catálogo de asesores', function (): v
         ->assertDontSeeText('11111111');
 });
 
-it('lista solo la cartera del asesor autenticado', function (): void {
+it('lista solo la cartera del asesor autenticado sin datos personales', function (): void {
     $propia = ($this->createPortfolio)('11111111', '21111111', 'Propia');
     $ajena = ($this->createPortfolio)('12222222', '22222222', 'Ajena');
 
     $this->actingAs($propia['user'])
         ->get(route('filament.dashboard.resources.clientes.index'))
         ->assertOk()
-        ->assertSeeText('21111111')
+        ->assertSeeText('ClientePropia')
+        ->assertDontSeeText('ClienteAjena')
+        ->assertDontSeeText('21111111')
         ->assertDontSeeText('22222222');
 });
 
