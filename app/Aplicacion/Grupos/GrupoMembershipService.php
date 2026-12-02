@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services;
+namespace App\Aplicacion\Grupos;
 
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
@@ -8,6 +8,7 @@ use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
 use App\Models\Prestamo;
+use App\Models\ProductoFinanciero;
 use App\Models\User;
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
@@ -70,17 +71,61 @@ class GrupoMembershipService
         });
     }
 
-    public function createGroup(array $data, array $members, int|string $leader): Grupo
+    /**
+     * CU-1: create a group with its initial members and exactly one leader.
+     *
+     * The product range only applies when the group is born from a solicitud;
+     * a plain panel creation carries no product and keeps the minimum of two.
+     */
+    public function createGroup(array $data, array $members, int|string $leader, ?ProductoFinanciero $producto = null): Grupo
     {
-        return DB::transaction(function () use ($data, $members, $leader): Grupo {
+        return DB::transaction(function () use ($data, $members, $leader, $producto): Grupo {
+            $ids = array_map('intval', $members);
+
+            if (count($ids) < 2 || count(array_unique($ids)) !== count($ids)) {
+                throw new DomainException('El grupo requiere al menos 2 integrantes distintos.');
+            }
+
+            if (! in_array((int) $leader, $ids, true)) {
+                throw new DomainException('El líder grupal debe ser uno de los integrantes seleccionados.');
+            }
+
+            if ($producto !== null && $producto->tipo !== 'grupal') {
+                throw new DomainException('El producto de un grupo debe ser de tipo grupal.');
+            }
+
+            if ($producto !== null) {
+                $min = (int) $producto->integrantes_min;
+                $max = (int) $producto->integrantes_max;
+
+                if (count($ids) < $min || count($ids) > $max) {
+                    throw new DomainException("El producto exige entre {$min} y {$max} integrantes.");
+                }
+            }
+
+            $asesorId = (int) ($data['asesor_id'] ?? 0);
+            $asesorActivo = Asesor::query()
+                ->whereKey($asesorId)
+                ->where('estado', EstadoRegistro::Activo->value)
+                ->lockForUpdate()
+                ->exists();
+
+            if ($asesorId === 0 || ! $asesorActivo) {
+                throw new DomainException('El asesor asignado no existe o está inactivo.');
+            }
+
+            // Transition "crear" always births an active group (dominio §3
+            // row 1): estado never comes from the request.
+            $data['estado'] = EstadoRegistro::Activo->value;
+
             $grupo = Grupo::create($data);
-            $this->lockClients($members);
-            foreach ($members as $member) {
+            $this->lockClients($ids);
+            foreach ($ids as $member) {
                 $this->addMember(
                     $grupo,
                     Cliente::findOrFail($member),
                     $grupo->fecha_registro?->toDateString(),
-                    (string) $member === (string) $leader ? GrupoCliente::ROL_LIDER : GrupoCliente::ROL_MIEMBRO,
+                    $member === (int) $leader ? GrupoCliente::ROL_LIDER : GrupoCliente::ROL_MIEMBRO,
                 );
             }
 

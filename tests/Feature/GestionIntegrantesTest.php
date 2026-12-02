@@ -1,10 +1,10 @@
 <?php
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
-use App\Services\GrupoMembershipService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\GuardsTestDatabase;

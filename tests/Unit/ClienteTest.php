@@ -1,12 +1,12 @@
 <?php
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\Persona;
 use App\Models\User;
-use App\Services\GrupoMembershipService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(Tests\TestCase::class, RefreshDatabase::class);

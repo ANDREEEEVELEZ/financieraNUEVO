@@ -1,8 +1,8 @@
 <?php
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Models\Cliente;
 use App\Models\Grupo;
-use App\Services\GrupoMembershipService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;

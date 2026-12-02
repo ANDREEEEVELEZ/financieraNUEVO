@@ -4,7 +4,7 @@
 - **Modelo:** `App\Models\GrupoCliente`
 - **Enum:** `EstadoRegistro` (`activo` / `inactivo`)
 - **Contexto:** `app/Dominio/Grupos`
-- **Servicio:** `App\Services\GrupoMembershipService` (migra a `App\Aplicacion\Grupos`)
+- **Servicio:** `App\Aplicacion\Grupos\GrupoMembershipService`
 
 ## 1. Identidad
 

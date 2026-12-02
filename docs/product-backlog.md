@@ -9,7 +9,7 @@ Sistema de préstamos grupales e individuales. Laravel 12 + Filament 3.3 + MySQL
 > | Dominio | PRD | Tablero |
 > |---|---|---|
 > | Cartera | `prd/cartera.md` | `backlog/cartera.md` |
-> | Grupos | `prd/grupos.md` | al abrir R3.1 |
+> | Grupos | `prd/grupos.md` | `backlog/grupos.md` |
 > | Crédito | `prd/credito.md` | al abrir R11.1 |
 > | Producto financiero | `prd/producto.md` | al abrir R4.0 |
 > | Préstamos | `prd/prestamos.md` | al abrir R4.1 |
