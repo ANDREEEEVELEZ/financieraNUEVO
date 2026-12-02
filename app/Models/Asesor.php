@@ -51,6 +51,17 @@ class Asesor extends DomainModel
     }
 
     /**
+     * Non-terminal loans owned by this advisor today (dominio §3). They must
+     * be reassigned before the advisor can be retired (INV-CAR-9). Terminal
+     * loans keep the advisor that closed them and never block.
+     */
+    public function prestamosNoTerminales(): HasMany
+    {
+        return $this->hasMany(Prestamo::class)
+            ->whereIn('prestamos.estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES);
+    }
+
+    /**
      * Memberships of the groups owned by this advisor.
      *
      * Used to derive the current member count without loading every row.

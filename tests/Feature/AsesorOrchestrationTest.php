@@ -1,11 +1,13 @@
 <?php
 
+use App\Enums\EstadoPrestamo;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages\CreateAsesor;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages\EditAsesor;
 use App\Models\Asesor;
 use App\Models\Grupo;
 use App\Models\Persona;
+use App\Models\Prestamo;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -108,4 +110,21 @@ it('keeps advisor access active when assigned groups prevent retirement', functi
     expect($asesor->fresh()->estado)->toBe(EstadoRegistro::Activo)
         ->and($user->fresh()->active)->toBeTrue()
         ->and($asesor->fresh()->grupos()->count())->toBe(1);
+});
+
+it('keeps advisor access active when non-terminal loans prevent retirement', function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+    $user = User::factory()->create(['active' => true]);
+    $asesor = Asesor::factory()->create(['user_id' => $user->id, 'estado' => EstadoRegistro::Activo]);
+    Prestamo::factory()->create(['asesor_id' => $asesor->id, 'estado' => EstadoPrestamo::Activo->value]);
+
+    Livewire::actingAs($admin)->test(EditAsesor::class, ['record' => $asesor->getRouteKey()])
+        ->callAction('inactivar');
+
+    expect($asesor->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($user->fresh()->active)->toBeTrue()
+        ->and($asesor->fresh()->prestamosNoTerminales()->count())->toBe(1);
 });
