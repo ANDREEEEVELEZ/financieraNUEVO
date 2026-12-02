@@ -1,5 +1,6 @@
 <?php
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages\CreateGrupo;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages\EditGrupo;
@@ -8,8 +9,8 @@ use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
+use App\Models\ProductoFinanciero;
 use App\Models\User;
-use App\Services\GrupoMembershipService;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -345,6 +346,84 @@ it('rolls back group creation and the first membership when a later member confl
     expect(Grupo::count())->toBe($groups)->and(GrupoCliente::count())->toBe($rows);
 });
 
+it('rejects a leader outside the member list at the service level', function (): void {
+    $advisor = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $members = Cliente::factory()->count(2)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+    $outsider = Cliente::factory()->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+    $data = ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'nombre' => 'Sin líder válido', 'fecha_registro' => '2026-02-01'];
+
+    expect(fn () => app(GrupoMembershipService::class)->createGroup($data, $members->modelKeys(), $outsider->id))
+        ->toThrow(DomainException::class, 'El líder grupal debe ser uno de los integrantes seleccionados.')
+        ->and(fn () => app(GrupoMembershipService::class)->createGroup($data, [$members[0]->id, $members[0]->id], $members[0]->id))
+        ->toThrow(DomainException::class, 'El grupo requiere al menos 2 integrantes distintos.')
+        ->and(Grupo::count())->toBe(0)
+        ->and(GrupoCliente::count())->toBe(0);
+});
+
+it('rejects an inactive advisor at the service level without writing rows', function (): void {
+    $inactive = Asesor::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $members = Cliente::factory()->count(2)->create(['asesor_id' => $inactive->id, 'estado' => EstadoRegistro::Activo]);
+
+    expect(fn () => app(GrupoMembershipService::class)->createGroup(
+        ['asesor_id' => $inactive->id, 'creado_por_id' => $inactive->user_id, 'nombre' => 'Asesor inactivo', 'fecha_registro' => '2026-02-01'],
+        $members->modelKeys(),
+        $members[0]->id,
+    ))->toThrow(DomainException::class, 'El asesor asignado no existe o está inactivo.')
+        ->and(Grupo::count())->toBe(0)
+        ->and(GrupoCliente::count())->toBe(0);
+});
+
+it('enforces the product member range when the group is born from a solicitud', function (): void {
+    $advisor = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $producto = ProductoFinanciero::factory()->grupal()->create(['integrantes_min' => 4, 'integrantes_max' => 6]);
+    $data = ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'asesor_desde' => '2026-02-01', 'nombre' => 'Desde solicitud', 'fecha_registro' => '2026-02-01'];
+    $few = Cliente::factory()->count(3)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+    $many = Cliente::factory()->count(7)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+    $right = Cliente::factory()->count(4)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+
+    expect(fn () => app(GrupoMembershipService::class)->createGroup($data, $few->modelKeys(), $few[0]->id, $producto))
+        ->toThrow(DomainException::class, 'entre 4 y 6 integrantes')
+        ->and(fn () => app(GrupoMembershipService::class)->createGroup($data, $many->modelKeys(), $many[0]->id, $producto))
+        ->toThrow(DomainException::class, 'entre 4 y 6 integrantes')
+        ->and(Grupo::count())->toBe(0)
+        ->and(GrupoCliente::count())->toBe(0);
+
+    $grupo = app(GrupoMembershipService::class)->createGroup($data, $right->modelKeys(), $right[0]->id, $producto);
+
+    expect($grupo->clientes()->count())->toBe(4)
+        ->and($grupo->clientes()->wherePivot('rol', GrupoCliente::ROL_LIDER)->pluck('clientes.id')->all())->toBe([$right[0]->id]);
+});
+
+it('rejects an individual product for a group born from a solicitud', function (): void {
+    $advisor = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $producto = ProductoFinanciero::factory()->individual()->create();
+    $members = Cliente::factory()->count(2)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+
+    expect(fn () => app(GrupoMembershipService::class)->createGroup(
+        ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'nombre' => 'Producto individual', 'fecha_registro' => '2026-02-01'],
+        $members->modelKeys(),
+        $members[0]->id,
+        $producto,
+    ))->toThrow(DomainException::class, 'El producto de un grupo debe ser de tipo grupal.')
+        ->and(Grupo::count())->toBe(0);
+});
+
+it('creates the group as active regardless of the submitted state', function (): void {
+    $advisor = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $members = Cliente::factory()->count(2)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+
+    $grupo = app(GrupoMembershipService::class)->createGroup(
+        ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'asesor_desde' => '2026-02-01', 'nombre' => 'Nace activo', 'fecha_registro' => '2026-02-01', 'estado' => EstadoRegistro::Inactivo->value],
+        $members->modelKeys(),
+        $members[0]->id,
+    );
+
+    expect($grupo->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($grupo->clientes()->count())->toBe(2)
+        ->and($grupo->clientes()->wherePivot('rol', GrupoCliente::ROL_LIDER)->pluck('clientes.id')->all())->toBe([$members[0]->id])
+        ->and(GrupoCliente::query()->where('grupo_id', $grupo->id)->pluck('estado')->unique()->values()->all())->toBe([EstadoRegistro::Activo]);
+});
+
 it('binds a forged advisor on group creation to the authenticated advisor portfolio', function (): void {
     Filament::setCurrentPanel(Filament::getPanel('dashboard'));
     Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
@@ -435,7 +514,7 @@ it('preserves the portfolio when a service update omits the advisor', function (
     $memberBefore = $member->fresh()->getRawOriginal();
     $membershipBefore = $membership->fresh()->getRawOriginal();
 
-    app(\App\Services\GrupoMembershipService::class)->updateGroup($group, ['nombre' => 'Nombre actualizado']);
+    app(\App\Aplicacion\Grupos\GrupoMembershipService::class)->updateGroup($group, ['nombre' => 'Nombre actualizado']);
 
     expect($group->fresh()->nombre)->toBe('Nombre actualizado');
     expect($group->fresh()->asesor_id)->toBe($advisor->id);

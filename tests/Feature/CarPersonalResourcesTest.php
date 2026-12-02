@@ -1,5 +1,6 @@
 <?php
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages\CreateAsesor;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\CreateCliente;
@@ -14,7 +15,6 @@ use App\Models\Grupo;
 use App\Models\Persona;
 use App\Models\Prestamo;
 use App\Models\User;
-use App\Services\GrupoMembershipService;
 use DomainException;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;

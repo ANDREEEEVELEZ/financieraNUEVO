@@ -2,8 +2,8 @@
 
 namespace Tests\Support;
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Models\Grupo;
-use App\Services\GrupoMembershipService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 

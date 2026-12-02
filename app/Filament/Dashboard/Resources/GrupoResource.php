@@ -2,13 +2,13 @@
 
 namespace App\Filament\Dashboard\Resources;
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages;
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
-use App\Services\GrupoMembershipService;
 use Closure;
 use DomainException;
 use Filament\Facades\Filament;
@@ -202,7 +202,7 @@ class GrupoResource extends Resource
                 ->label('Ex-integrantes')
                 ->getStateUsing(fn (Grupo $record): string => $record->exIntegrantes()->count().' ex-integrantes')
                 ->badge()
-                ->color(fn (string $state): string => str_starts_with($state, '0 ') ? 'gray' : 'warning')
+                ->color(fn (Grupo $record): string => $record->exIntegrantes()->count() === 0 ? 'gray' : 'warning')
                 ->tooltip(fn (Grupo $record): string => $record->ex_integrantes_nombres ?: 'No hay ex-integrantes'),
             Tables\Columns\IconColumn::make('prestamos_no_terminados')
                 ->label('Préstamos')
@@ -218,13 +218,14 @@ class GrupoResource extends Resource
         ];
 
         if (self::userHasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            // Relationship-path sorting/searching is not supported by Filament
+            // without an explicit join query; the asesor_id filter covers this
+            // column instead (GGA, dominio grupo §5).
             $columns[] = Tables\Columns\TextColumn::make('asesor.persona.nombre')
                 ->label('Asesor')
                 ->formatStateUsing(fn (Grupo $record): string => $record->asesor?->persona
                     ? $record->asesor->persona->nombre.' '.$record->asesor->persona->apellidos
-                    : '-')
-                ->sortable()
-                ->searchable();
+                    : '-');
         }
 
         return $table
@@ -409,7 +410,9 @@ class GrupoResource extends Resource
             return parent::getEloquentQuery()->whereRaw('1 = 0');
         }
 
-        return parent::getEloquentQuery()->visiblePorUsuario($user);
+        return parent::getEloquentQuery()
+            ->visiblePorUsuario($user)
+            ->with('asesor.persona');
     }
 
     public static function getRelations(): array

@@ -2,9 +2,9 @@
 
 namespace App\Filament\Dashboard\Resources\GrupoResource\Pages;
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource;
-use App\Services\GrupoMembershipService;
 use Filament\Facades\Filament;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Validation\ValidationException;

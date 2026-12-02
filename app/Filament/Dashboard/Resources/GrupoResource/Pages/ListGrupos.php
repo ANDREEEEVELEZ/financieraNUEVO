@@ -2,12 +2,12 @@
 
 namespace App\Filament\Dashboard\Resources\GrupoResource\Pages;
 
+use App\Aplicacion\Grupos\GrupoMembershipService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\GrupoResource;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
-use App\Services\GrupoMembershipService;
 use DomainException;
 use Filament\Actions;
 use Filament\Facades\Filament;

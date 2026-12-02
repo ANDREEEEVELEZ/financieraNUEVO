@@ -1,0 +1,15 @@
+# Backlog — Grupos
+
+- **PRD:** `../prd/grupos.md`
+- **Reglas de negocio:** `../dominio/grupo.md`, `../dominio/membresia.md`
+- **Tablero y reglas:** `README.md`
+- **Roadmap:** `../product-backlog.md`
+
+## Tablero
+
+| ID | Rebanada | Estado | Depende de | PRD § | Task | Commit |
+|---|---|---|---|---|---|---|
+| R3.1 | Creación de grupo con integrantes y líder | `terminado` | R2.1 | §5 CU-1 | `../../odd/tasks/r3.1-creacion-grupo.md` | `979cfe1` |
+| R3.2 | Gestión de integrantes | `por_hacer` | R3.1 | §5 CU-2 | — | — |
+| R3.3 | Transferencia entre grupos | `por_hacer` | R3.2 | §5 CU-3 | — | — |
+| R3.4 | Retiro de grupo | `por_hacer` | R3.2 | §5 CU-4 | — | — |
