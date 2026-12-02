@@ -3,8 +3,12 @@
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
 use App\Models\Grupo;
+use App\Models\Persona;
+use App\Models\User;
 use App\Services\AsesorService;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
@@ -46,3 +50,97 @@ it('allows activation with an assigned group without applying the retirement gua
     expect($asesor->user->fresh()->active)->toBeTrue();
     expect($grupo->fresh()->getRawOriginal())->toBe($groupBefore);
 });
+
+it('creates persona, asesor and user with the advisor role in one transaction', function () {
+    Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
+
+    $asesor = app(AsesorService::class)->create([
+        'persona' => [
+            'dni' => '11222333',
+            'nombre' => 'Bruno',
+            'apellidos' => 'Diaz',
+            'sexo' => 'Masculino',
+            'fecha_nacimiento' => '1990-01-01',
+            'celular' => '987654321',
+            'correo' => 'bruno@example.test',
+            'direccion' => 'Calle Uno 123',
+            'distrito' => 'Sullana',
+            'estado_civil' => 'Soltero',
+        ],
+        'user' => [
+            'name' => 'bruno',
+            'email' => 'bruno.cuenta@example.test',
+            'password' => 'secreto123',
+        ],
+        'codigo_asesor' => 'ASR-0100',
+        'fecha_ingreso' => '2026-02-01',
+    ]);
+
+    expect($asesor->estado)->toBe(EstadoRegistro::Activo)
+        ->and($asesor->fecha_ingreso->toDateString())->toBe('2026-02-01')
+        ->and($asesor->persona->dni)->toBe('11222333')
+        ->and($asesor->user->email)->toBe('bruno.cuenta@example.test')
+        ->and($asesor->user->active)->toBeTrue()
+        ->and($asesor->user->hasRole('Asesor'))->toBeTrue();
+});
+
+it('rejects a duplicated dni or correo without leaving rows behind', function (string $campo) {
+    $existente = Asesor::factory()->create();
+
+    $personaData = [
+        'dni' => '44555666',
+        'nombre' => 'Carla',
+        'apellidos' => 'Rojas',
+        'sexo' => 'Femenino',
+        'correo' => 'carla@example.test',
+    ];
+    $personaData[$campo] = $campo === 'dni'
+        ? $existente->persona->dni
+        : $existente->persona->correo;
+
+    $antes = [Persona::count(), User::count(), Asesor::count()];
+
+    expect(fn () => app(AsesorService::class)->create([
+        'persona' => $personaData,
+        'user' => [
+            'name' => 'carla',
+            'email' => 'carla.cuenta@example.test',
+            'password' => 'secreto123',
+        ],
+        'codigo_asesor' => 'ASR-0200',
+        'fecha_ingreso' => '2026-02-01',
+    ]))->toThrow(QueryException::class);
+
+    expect([Persona::count(), User::count(), Asesor::count()])->toBe($antes);
+})->with(['dni', 'correo']);
+
+it('leaves no partial rows when a later step of the alta fails', function (string $paso) {
+    Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
+
+    if ($paso === 'correo de cuenta') {
+        User::factory()->create(['email' => 'cuenta.tomada@example.test']);
+    } else {
+        Asesor::factory()->create(['codigo_asesor' => 'ASR-0300']);
+    }
+
+    $antes = [Persona::count(), User::count(), Asesor::count()];
+
+    expect(fn () => app(AsesorService::class)->create([
+        'persona' => [
+            'dni' => '55666777',
+            'nombre' => 'Dario',
+            'apellidos' => 'Solis',
+            'sexo' => 'Masculino',
+            'correo' => 'dario@example.test',
+        ],
+        'user' => [
+            'name' => 'dario',
+            'email' => $paso === 'correo de cuenta' ? 'cuenta.tomada@example.test' : 'dario.cuenta@example.test',
+            'password' => 'secreto123',
+        ],
+        'codigo_asesor' => $paso === 'codigo de asesor' ? 'ASR-0300' : 'ASR-0301',
+        'fecha_ingreso' => '2026-02-01',
+    ]))->toThrow(QueryException::class);
+
+    expect([Persona::count(), User::count(), Asesor::count()])->toBe($antes);
+})->with(['correo de cuenta', 'codigo de asesor']);
