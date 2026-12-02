@@ -70,6 +70,22 @@ it('fails closed for an advisor without a profile and for inactive accounts', fu
     }
 });
 
+it('allows only JC, JO and super_admin to change eligibility', function (string $role, bool $allowed): void {
+    $user = User::factory()->create();
+    if ($role !== 'sin rol') {
+        $user->assignRole($role);
+    }
+    $cliente = Cliente::factory()->create();
+
+    expect(Gate::forUser($user)->allows('cambiarElegibilidad', $cliente))->toBe($allowed);
+})->with([
+    ['super_admin', true],
+    ['Jefe de creditos', true],
+    ['Jefe de operaciones', true],
+    ['Asesor', false],
+    ['sin rol', false],
+]);
+
 it('never allows physical deletion of a client', function (): void {
     $admin = User::factory()->create();
     $admin->assignRole('super_admin');

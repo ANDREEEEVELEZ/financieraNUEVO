@@ -3,6 +3,8 @@
 namespace App\Filament\Dashboard\Resources;
 
 use App\Aplicacion\Cartera\ClienteService;
+use App\Aplicacion\Credito\CreditoService;
+use App\Enums\Elegibilidad;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages;
 use App\Filament\Widgets\ClienteStatsWidget;
@@ -172,6 +174,55 @@ class ClienteResource extends Resource
                                     ->helperText('Seleccione el asesor responsable para este cliente.')
                                     ->prefixIcon('heroicon-o-user-group'),
                             ])->columns(2),
+                        Forms\Components\Tabs\Tab::make('Crédito')
+                            ->icon('heroicon-o-banknotes')
+                            ->schema([
+                                Forms\Components\Placeholder::make('estado_cartera')
+                                    ->label('Estado en cartera')
+                                    ->content(fn (?Cliente $record): string => $record?->estado->label() ?? '—'),
+                                Forms\Components\Placeholder::make('elegibilidad')
+                                    ->label('Elegibilidad')
+                                    ->content(fn (?Cliente $record): string => $record?->elegibilidad->label() ?? '—'),
+                                Forms\Components\Placeholder::make('ciclo')
+                                    ->label('Ciclo')
+                                    ->content(fn (?Cliente $record): string => $record ? (string) $record->ciclo : '—'),
+                                Forms\Components\Placeholder::make('tramo_activo')
+                                    ->label('Tramo activo')
+                                    ->content(function (?Cliente $record): string {
+                                        if ($record === null) {
+                                            return '—';
+                                        }
+
+                                        try {
+                                            $tramo = app(CreditoService::class)->tramoActivo($record->ciclo);
+
+                                            return "S/ {$tramo->monto_min} – S/ {$tramo->monto_max}";
+                                        } catch (DomainException) {
+                                            return "Sin tramo activo para el ciclo {$record->ciclo}. La solicitud está bloqueada.";
+                                        }
+                                    }),
+                                Forms\Components\Placeholder::make('motivo_elegibilidad')
+                                    ->label('Motivo del último cambio')
+                                    ->content(fn (?Cliente $record): string => $record?->motivo_no_apto ?: '—'),
+                                Forms\Components\Select::make('montos_del_tramo')
+                                    ->label('Montos disponibles del tramo')
+                                    ->options(function (?Cliente $record): array {
+                                        if ($record === null) {
+                                            return [];
+                                        }
+
+                                        try {
+                                            return collect(app(CreditoService::class)->montosDisponibles($record))
+                                                ->mapWithKeys(fn (string $monto): array => [$monto => "S/ {$monto}"])
+                                                ->all();
+                                        } catch (DomainException) {
+                                            return [];
+                                        }
+                                    })
+                                    ->disabled()
+                                    ->dehydrated(false)
+                                    ->helperText('El combo de la solicitud usa estos montos, generados desde el tramo activo.'),
+                            ])->columns(2),
                     ]),
             ]);
     }
@@ -249,6 +300,40 @@ class ClienteResource extends Resource
             ->actions([
                 Tables\Actions\EditAction::make()
                     ->icon('heroicon-o-pencil-square'),
+                Tables\Actions\Action::make('cambiarElegibilidad')
+                    ->label('Cambiar elegibilidad')
+                    ->icon('heroicon-o-shield-check')
+                    ->color('warning')
+                    ->visible(fn (Cliente $record): bool => Gate::forUser(Filament::auth()->user())->allows('cambiarElegibilidad', $record))
+                    ->form([
+                        Forms\Components\Select::make('elegibilidad')
+                            ->label('Nueva elegibilidad')
+                            ->options(Elegibilidad::class)
+                            ->required(),
+                        Forms\Components\Textarea::make('motivo')
+                            ->label('Motivo de la decisión')
+                            ->required()
+                            ->maxLength(255)
+                            ->rows(2),
+                    ])
+                    ->action(function (Cliente $record, array $data): void {
+                        Gate::authorize('cambiarElegibilidad', $record);
+
+                        try {
+                            app(CreditoService::class)->cambiarElegibilidad(
+                                $record,
+                                Elegibilidad::from($data['elegibilidad']),
+                                $data['motivo'],
+                                Filament::auth()->user(),
+                            );
+                        } catch (DomainException $exception) {
+                            Notification::make()
+                                ->danger()
+                                ->title('No se pudo cambiar la elegibilidad')
+                                ->body($exception->getMessage())
+                                ->send();
+                        }
+                    }),
                 Tables\Actions\Action::make('activar')
                     ->label('Activar')
                     ->icon('heroicon-o-check-circle')

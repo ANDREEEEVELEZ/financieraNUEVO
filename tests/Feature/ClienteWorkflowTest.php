@@ -1,9 +1,11 @@
 <?php
 
 use App\Aplicacion\Cartera\ClienteService;
+use App\Enums\Elegibilidad;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\CreateCliente;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\EditCliente;
+use App\Filament\Dashboard\Resources\ClienteResource\Pages\ListClientes;
 use App\Filament\Dashboard\Resources\GrupoResource;
 use App\Models\Asesor;
 use App\Models\Cliente;
@@ -11,12 +13,14 @@ use App\Models\Grupo;
 use App\Models\GrupoCliente;
 use App\Models\Persona;
 use App\Models\Prestamo;
+use App\Models\TramoCredito;
 use App\Models\User;
 use DomainException;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -25,7 +29,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('dashboard'));
-    foreach (['super_admin', 'Asesor', 'Jefe de creditos'] as $role) {
+    foreach (['super_admin', 'Asesor', 'Jefe de operaciones', 'Jefe de creditos'] as $role) {
         Role::firstOrCreate(['name' => $role, 'guard_name' => 'web']);
     }
     app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -422,4 +426,68 @@ it('excluye de los selectores de grupo al cliente retirado', function (): void {
     app(ClienteService::class)->retirar($client, 'Retiro');
 
     expect(GrupoResource::clienteOptions($this->advisor->id))->not->toHaveKey($client->id);
+});
+
+it('muestra estado, elegibilidad, ciclo, tramo y motivo en la ficha', function (): void {
+    TramoCredito::factory()->create([
+        'ciclo' => 2,
+        'monto_min' => '400.00',
+        'monto_max' => '700.00',
+        'estado' => EstadoRegistro::Activo->value,
+    ]);
+    $client = Cliente::factory()->create([
+        'asesor_id' => $this->advisor->id,
+        'ciclo' => 2,
+        'elegibilidad' => Elegibilidad::NoApto,
+        'motivo_no_apto' => 'Condonación parcial',
+    ]);
+
+    Livewire::actingAs($this->admin)->test(EditCliente::class, ['record' => $client->getRouteKey()])
+        ->assertSeeText('No apto')
+        ->assertSeeText('400.00')
+        ->assertSeeText('700.00')
+        ->assertSeeText('Condonación parcial');
+});
+
+it('avisa cuando el ciclo no tiene tramo activo', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id, 'ciclo' => 9]);
+
+    Livewire::actingAs($this->admin)->test(EditCliente::class, ['record' => $client->getRouteKey()])
+        ->assertSeeText('Sin tramo activo');
+});
+
+it('permite a JO marcar no_apto con motivo desde el listado', function (): void {
+    $jefe = User::factory()->create();
+    $jefe->assignRole('Jefe de operaciones');
+    $client = Cliente::factory()->create([
+        'asesor_id' => $this->advisor->id,
+        'ciclo' => 3,
+        'elegibilidad' => Elegibilidad::Apto,
+    ]);
+
+    Livewire::actingAs($jefe)->test(ListClientes::class)
+        ->callTableAction('cambiarElegibilidad', $client, data: [
+            'elegibilidad' => 'no_apto',
+            'motivo' => 'Condonación parcial',
+        ])
+        ->assertHasNoTableActionErrors();
+
+    expect($client->fresh()->elegibilidad)->toBe(Elegibilidad::NoApto)
+        ->and($client->fresh()->motivo_no_apto)->toBe('Condonación parcial')
+        ->and($client->fresh()->elegibilidad_por_id)->toBe($jefe->id)
+        ->and($client->fresh()->ciclo)->toBe(3)
+        ->and($client->fresh()->estado)->toBe(EstadoRegistro::Activo);
+});
+
+it('niega al asesor cambiar la elegibilidad desde el listado', function (): void {
+    $user = User::factory()->create();
+    $user->assignRole('Asesor');
+    $this->advisor->update(['user_id' => $user->id]);
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+
+    Livewire::actingAs($user)->test(ListClientes::class)
+        ->assertTableActionHidden('cambiarElegibilidad', $client);
+
+    expect(Gate::forUser($user)->allows('cambiarElegibilidad', $client))->toBeFalse()
+        ->and($client->fresh()->elegibilidad)->toBe(Elegibilidad::Apto);
 });
