@@ -11,8 +11,10 @@ use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\Persona;
+use App\Models\Prestamo;
 use App\Models\User;
 use App\Services\GrupoMembershipService;
+use DomainException;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -543,6 +545,97 @@ it('cambia el asesor del grupo y sus integrantes desde la lista', function (): v
     expect($grupo->fresh()->asesor_id)->toBe($destino['asesor']->id)
         ->and($origen['cliente']->fresh()->asesor_id)->toBe($destino['asesor']->id)
         ->and($grupo->clientes()->count())->toBe(1);
+});
+
+it('mueve los préstamos no terminales al cambiar el asesor del grupo', function (): void {
+    $origen = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $destino = Asesor::factory()->create(['estado' => EstadoRegistro::Activo->value]);
+    $admin = ($this->createSuperAdmin)();
+    $grupo = Grupo::factory()->create(['asesor_id' => $origen['asesor']->id]);
+    app(GrupoMembershipService::class)->addMember($grupo, $origen['cliente']);
+    $grupoLoan = Prestamo::factory()->create(['grupo_id' => $grupo->id]);
+    $memberLoan = Prestamo::factory()->individual()->create(['cliente_id' => $origen['cliente']->id]);
+    $closed = Prestamo::factory()->create(['grupo_id' => $grupo->id, 'estado' => 'finalizado']);
+
+    Livewire::actingAs($admin)->test(ListGrupos::class)
+        ->callTableBulkAction('cambiar_asesor', [$grupo], ['asesor_id' => $destino->id])
+        ->assertHasNoTableBulkActionErrors();
+
+    expect($grupo->fresh()->asesor_id)->toBe($destino->id)
+        ->and($grupo->fresh()->asesor_asignado_por_id)->toBe($admin->id)
+        ->and($origen['cliente']->fresh()->asesor_id)->toBe($destino->id)
+        ->and($origen['cliente']->fresh()->asesor_asignado_por_id)->toBe($admin->id)
+        ->and($grupoLoan->fresh()->asesor_id)->toBe($destino->id)
+        ->and($memberLoan->fresh()->asesor_id)->toBe($destino->id)
+        ->and($grupoLoan->fresh()->asesor_origen_id)->toBe($origen['asesor']->id)
+        ->and($closed->fresh()->asesor_id)->toBe($origen['asesor']->id);
+});
+
+it('rechaza cambiar el asesor del grupo hacia uno inactivo', function (): void {
+    $origen = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $inactivo = Asesor::factory()->create(['estado' => EstadoRegistro::Inactivo->value]);
+    $grupo = Grupo::factory()->create(['asesor_id' => $origen['asesor']->id]);
+    $antes = $grupo->fresh()->getRawOriginal();
+
+    expect(fn () => app(GrupoMembershipService::class)->changeAdvisor($grupo, $inactivo->id))
+        ->toThrow(DomainException::class, 'El asesor destino no existe o está inactivo.');
+
+    expect($grupo->fresh()->getRawOriginal())->toBe($antes);
+});
+
+it('rechaza agregar a un integrante inactivo o de otra cartera', function (): void {
+    $cartera = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $ajena = ($this->createPortfolio)('12222222', '22222222', 'Ajena');
+    $grupo = Grupo::factory()->create(['asesor_id' => $cartera['asesor']->id]);
+    $ajena['cliente']->update(['estado' => EstadoRegistro::Inactivo->value]);
+    $inactivo = Cliente::factory()->create([
+        'asesor_id' => $cartera['asesor']->id,
+        'estado' => EstadoRegistro::Inactivo->value,
+    ]);
+
+    expect(fn () => app(GrupoMembershipService::class)->addMember($grupo, $inactivo))
+        ->toThrow(DomainException::class, 'Seleccione integrantes activos de la cartera del grupo.')
+        ->and(fn () => app(GrupoMembershipService::class)->addMember($grupo, $ajena['cliente']->fresh()))
+        ->toThrow(DomainException::class, 'Seleccione integrantes activos de la cartera del grupo.');
+
+    expect($grupo->clientes()->count())->toBe(0);
+});
+
+it('registra actor y fecha y mueve préstamos al transferir entre carteras', function (): void {
+    $origen = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $destino = ($this->createPortfolio)('12222222', '22222222', 'B');
+    $admin = ($this->createSuperAdmin)();
+    $grupoOrigen = Grupo::factory()->create(['asesor_id' => $origen['asesor']->id]);
+    $grupoDestino = Grupo::factory()->create(['asesor_id' => $destino['asesor']->id]);
+    app(GrupoMembershipService::class)->addMember($grupoOrigen, $origen['cliente']);
+    $open = Prestamo::factory()->individual()->create(['cliente_id' => $origen['cliente']->id]);
+
+    app(GrupoMembershipService::class)->transferMember(
+        $grupoOrigen,
+        $grupoDestino,
+        $origen['cliente']->fresh(),
+        today()->toDateString(),
+        $admin,
+    );
+
+    expect($origen['cliente']->fresh()->asesor_id)->toBe($destino['asesor']->id)
+        ->and($origen['cliente']->fresh()->asesor_desde->toDateString())->toBe(today()->toDateString())
+        ->and($origen['cliente']->fresh()->asesor_asignado_por_id)->toBe($admin->id)
+        ->and($open->fresh()->asesor_id)->toBe($destino['asesor']->id)
+        ->and($open->fresh()->asesor_origen_id)->toBe($origen['asesor']->id);
+});
+
+it('conserva el estado del grupo en una edición común', function (): void {
+    $cartera = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $grupo = Grupo::factory()->create(['asesor_id' => $cartera['asesor']->id, 'estado' => EstadoRegistro::Activo->value]);
+
+    app(GrupoMembershipService::class)->updateGroup($grupo, [
+        'nombre' => 'Grupo renombrado',
+        'estado' => EstadoRegistro::Inactivo->value,
+    ]);
+
+    expect($grupo->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($grupo->fresh()->nombre)->toBe('Grupo renombrado');
 });
 
 it('niega remover integrantes de un grupo ajeno aunque la acción reciba su identificador', function (): void {

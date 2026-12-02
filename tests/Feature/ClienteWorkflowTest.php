@@ -9,6 +9,7 @@ use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
 use App\Models\Persona;
+use App\Models\Prestamo;
 use App\Models\User;
 use DomainException;
 use Filament\Facades\Filament;
@@ -85,7 +86,7 @@ it('keeps both models unchanged when an edit selects an invalid advisor', functi
         ->and($client->fresh()->persona->getAttributes())->toBe($person);
 });
 
-it('binds an advisor to their own portfolio despite forged create and edit input', function (): void {
+it('binds an advisor to their own portfolio on create despite forged input', function (): void {
     $user = User::factory()->create();
     $user->assignRole('Asesor');
     $this->advisor->update(['user_id' => $user->id]);
@@ -96,12 +97,6 @@ it('binds an advisor to their own portfolio despite forged create and edit input
         ->call('create')->assertHasNoFormErrors();
     $client = Cliente::query()->whereRelation('persona', 'dni', '87654321')->firstOrFail();
     expect($client->asesor_id)->toBe($this->advisor->id);
-
-    Livewire::actingAs($user)->test(EditCliente::class, ['record' => $client->getRouteKey()])
-        ->fillForm(['persona.celular' => '999999999', 'asesor_id' => $other->id])
-        ->call('save')->assertHasNoFormErrors();
-    expect($client->fresh()->asesor_id)->toBe($this->advisor->id)
-        ->and($client->fresh()->persona->celular)->toBe('999999999');
 });
 
 it('denies a user without an advisor profile access to creation', function (): void {
@@ -301,4 +296,47 @@ it('rejects a duplicate DNI at the schema without persisting', function (): void
         ->assertHasFormErrors(['persona.dni']);
 
     expect(Persona::count())->toBe($persons)->and(Cliente::count())->toBe($clients);
+});
+
+it('moves non-terminal loans and keeps the origin when reassigning a client', function (): void {
+    $other = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    $open = Prestamo::factory()->individual()->create(['cliente_id' => $client->id]);
+    $closed = Prestamo::factory()->individual()->create(['cliente_id' => $client->id, 'estado' => 'finalizado']);
+
+    app(ClienteService::class)->update($client, ['asesor_id' => $other->id], $this->admin);
+
+    expect($client->fresh()->asesor_id)->toBe($other->id)
+        ->and($client->fresh()->asesor_desde->toDateString())->toBe(today()->toDateString())
+        ->and($client->fresh()->asesor_asignado_por_id)->toBe($this->admin->id)
+        ->and($open->fresh()->asesor_id)->toBe($other->id)
+        ->and($open->fresh()->asesor_origen_id)->toBe($this->advisor->id)
+        ->and($closed->fresh()->asesor_id)->toBe($this->advisor->id);
+});
+
+it('lets an advisor reassign their own client under the same rules', function (): void {
+    $user = User::factory()->create();
+    $user->assignRole('Asesor');
+    $this->advisor->update(['user_id' => $user->id]);
+    $other = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    $open = Prestamo::factory()->individual()->create(['cliente_id' => $client->id]);
+
+    app(ClienteService::class)->update($client, ['asesor_id' => $other->id], $user);
+
+    expect($client->fresh()->asesor_id)->toBe($other->id)
+        ->and($open->fresh()->asesor_id)->toBe($other->id);
+});
+
+it('shows the advisor select to an advisor only when editing', function (): void {
+    $user = User::factory()->create();
+    $user->assignRole('Asesor');
+    $this->advisor->update(['user_id' => $user->id]);
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+
+    Livewire::actingAs($user)->test(CreateCliente::class)
+        ->assertFormFieldExists('asesor_id', checkFieldUsing: fn (Select $field): bool => ! $field->isVisible());
+
+    Livewire::actingAs($user)->test(EditCliente::class, ['record' => $client->getRouteKey()])
+        ->assertFormFieldExists('asesor_id', checkFieldUsing: fn (Select $field): bool => $field->isVisible());
 });

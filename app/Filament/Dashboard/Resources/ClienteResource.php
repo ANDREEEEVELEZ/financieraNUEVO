@@ -164,7 +164,8 @@ class ClienteResource extends Resource
                                     ->preload()
                                     ->exists(table: Asesor::class, column: 'id', modifyRuleUsing: fn (\Illuminate\Validation\Rules\Exists $rule) => $rule->where('estado', EstadoRegistro::Activo->value))
                                     ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos']))
-                                    ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos']))
+                                    ->visible(fn (string $operation): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos'])
+                                        || ($operation === 'edit' && self::userHasAnyRole(['Asesor'])))
                                     ->helperText('Seleccione el asesor responsable para este cliente.')
                                     ->prefixIcon('heroicon-o-user-group'),
                             ])->columns(2),

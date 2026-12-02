@@ -76,7 +76,7 @@ beforeEach(function (): void {
 
 it('puede remover integrante sin prestamos', function (): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
     $this->service->addMember($grupo, $cliente);
 
@@ -93,7 +93,7 @@ it('puede remover integrante sin prestamos', function (): void {
 
 it('no puede remover integrante con prestamo no terminal', function (string $estado): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
     $this->service->addMember($grupo, $cliente);
     $this->newLoan($grupo, $estado);
@@ -106,7 +106,7 @@ it('no puede remover integrante con prestamo no terminal', function (string $est
 
 it('puede remover integrante con prestamo terminal', function (string $estado): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
     $this->service->addMember($grupo, $cliente);
     $this->newLoan($grupo, $estado);
@@ -133,7 +133,7 @@ dataset('terminalLoanStates', array_map(fn (string $estado): array => [$estado],
 it('puede transferir integrante sin prestamos', function (): void {
     $grupoOrigen = Grupo::factory()->create();
     $grupoDestino = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupoOrigen->asesor_id]);
 
     $this->service->addMember($grupoOrigen, $cliente);
 
@@ -150,7 +150,7 @@ it('puede transferir integrante sin prestamos', function (): void {
 it('transferencia falla si el destino ya tiene al integrante', function (): void {
     $grupoOrigen = Grupo::factory()->create();
     $grupoDestino = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupoOrigen->asesor_id]);
 
     $this->service->addMember($grupoOrigen, $cliente);
 
@@ -176,7 +176,7 @@ it('transferencia falla si el destino ya tiene al integrante', function (): void
 it('transferencia falla si el destino tiene prestamo no terminal', function (): void {
     $grupoOrigen = Grupo::factory()->create();
     $grupoDestino = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupoOrigen->asesor_id]);
 
     $this->service->addMember($grupoOrigen, $cliente);
     $this->newLoan($grupoDestino, 'aprobado');
@@ -208,7 +208,7 @@ it('detecta solo prestamos no terminales', function (): void {
 
 it('no puede agregar integrante con prestamo no terminal', function (string $estado): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->newLoan($grupo, $estado);
 
     try {
@@ -223,7 +223,7 @@ it('no puede agregar integrante con prestamo no terminal', function (string $est
 
 it('permite agregar integrante con prestamo terminal', function (string $estado): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->newLoan($grupo, $estado);
 
     $membership = $this->service->addMember($grupo, $cliente);
@@ -234,7 +234,7 @@ it('permite agregar integrante con prestamo terminal', function (string $estado)
 
 it('rechaza agregar dos veces al mismo integrante', function (): void {
     $grupo = Grupo::factory()->create();
-    $cliente = Cliente::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->service->addMember($grupo, $cliente);
 
     try {
@@ -249,8 +249,8 @@ it('rechaza agregar dos veces al mismo integrante', function (): void {
 
 it('retira el grupo cerrando al líder después de los demás integrantes', function (): void {
     $grupo = Grupo::factory()->create();
-    $lider = Cliente::factory()->create();
-    $miembro = Cliente::factory()->create();
+    $lider = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+    $miembro = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->service->addMember($grupo, $lider, '2026-02-01', GrupoCliente::ROL_LIDER);
     $this->service->addMember($grupo, $miembro, '2026-02-01');
 
@@ -265,8 +265,8 @@ it('retira el grupo cerrando al líder después de los demás integrantes', func
 it('reasigna el asesor del grupo y sus integrantes actuales sin alterar el historial', function (): void {
     $grupo = Grupo::factory()->create();
     $destino = Grupo::factory()->create();
-    $actual = Cliente::factory()->create();
-    $anterior = Cliente::factory()->create();
+    $actual = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+    $anterior = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->service->addMember($grupo, $anterior);
     $this->service->removeMember($grupo, $anterior);
     $grupo->update(['estado' => EstadoRegistro::Activo]);

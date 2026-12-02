@@ -23,13 +23,9 @@ class EditGrupo extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        $user = Filament::auth()->user();
-
-        if ($user?->hasRole('Asesor')) {
-            $data['asesor_id'] = $this->record->asesor_id;
-        } else {
-            $data['asesor_id'] ??= $this->record->asesor_id;
-        }
+        // An advisor may reassign their own group (dominio §3 row 9); when the
+        // form does not carry the field the record's owner stays.
+        $data['asesor_id'] ??= $this->record->asesor_id;
 
         return $data;
     }
@@ -164,6 +160,7 @@ class EditGrupo extends EditRecord
                             $destino,
                             Cliente::findOrFail($data['cliente_id']),
                             $data['fecha_salida'],
+                            Filament::auth()->user(),
                         );
                     } catch (DomainException $exception) {
                         Notification::make()
