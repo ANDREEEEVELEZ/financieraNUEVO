@@ -23,8 +23,11 @@ class AsesorService
             $user = User::create([
                 'name' => $userData['name'],
                 'email' => $userData['email'],
-                'password' => $userData['password'],
+                // Initial credential policy (ADR 0012): a password set by
+                // someone else must be changed at first login.
+                'password' => $userData['password'] ?? $persona->dni,
                 'active' => true,
+                'must_change_password' => true,
             ]);
             $data['persona_id'] = $persona->id;
             $data['user_id'] = $user->id;
@@ -54,6 +57,8 @@ class AsesorService
             if ($asesor->user !== null && $userData !== []) {
                 if (blank($userData['password'] ?? null)) {
                     unset($userData['password']);
+                } else {
+                    $userData['must_change_password'] = true;
                 }
                 $asesor->user->update($userData);
             }

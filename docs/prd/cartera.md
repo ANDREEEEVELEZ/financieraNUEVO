@@ -76,7 +76,8 @@ La matriz completa está en `../dominio/acceso.md` §1–§2.
 - **Actor:** `super_admin`.
 - **Precondiciones:** DNI y correo libres; persona no duplicada.
 - **Flujo:** crea persona, asesor y usuario con rol `Asesor` en una transacción;
-  asigna código de asesor.
+  asigna código de asesor. La contraseña inicial es el DNI y la cuenta nace con
+  `must_change_password`; el primer inicio exige cambiarla (ADR 0012).
 - **Excepciones:** DNI o correo existente → rechazo con mensaje, sin filas a
   medias.
 
@@ -130,6 +131,7 @@ No se copian. Fuente: `../dominio/cartera.md` §2–§5 y
 | R1.1 | Un JC ve todos los asesores con grupos e integrantes; un asesor ve sólo el propio; el acceso por URL a otro asesor da 403/404; el listado no muestra datos personales; el número de consultas no crece con la cantidad de asesores |
 | R1.2 | Crear asesor crea persona, asesor y usuario con rol `Asesor`; DNI o correo duplicado se rechaza; no quedan filas a medias |
 | R1.3 | Un asesor con grupos o con clientes de préstamos no terminales no se inactiva; el rechazo se ve en la UI y se puede invocar desde el servicio |
+| R1.4 | El alta emite contraseña inicial = DNI con bandera de cambio obligatorio; toda ruta del panel redirige al cambio hasta renovarla; el login es por correo |
 | R2.1 | Persona y cliente se crean en una transacción; `asesor_id` NOT NULL; `creado_por_id` y `asesor_desde` fijados; DNI único; validación en el schema |
 | R2.2 | Cambio de asesor bloqueado con membresía vigente; permitido con sólo historial; mueve los préstamos no terminales y deja intacto `asesor_origen_id`; reasignar el grupo actualiza integrantes |
 | R2.3 | Retiro con motivo; desaparece de selectores; historial intacto; bloqueado con préstamo no terminal |

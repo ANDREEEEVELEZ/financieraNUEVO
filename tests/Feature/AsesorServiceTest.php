@@ -8,6 +8,7 @@ use App\Models\Persona;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -82,6 +83,41 @@ it('creates persona, asesor and user with the advisor role in one transaction', 
         ->and($asesor->user->email)->toBe('bruno.cuenta@example.test')
         ->and($asesor->user->active)->toBeTrue()
         ->and($asesor->user->hasRole('Asesor'))->toBeTrue();
+});
+
+it('issues the dni as the initial password and demands a change at first login', function () {
+    Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
+
+    $asesor = app(AsesorService::class)->create([
+        'persona' => [
+            'dni' => '66777888',
+            'nombre' => 'Elena',
+            'apellidos' => 'Prado',
+            'sexo' => 'Femenino',
+            'correo' => 'elena@example.test',
+        ],
+        'user' => [
+            'name' => 'elena',
+            'email' => 'elena.cuenta@example.test',
+        ],
+        'codigo_asesor' => 'ASR-0500',
+        'fecha_ingreso' => '2026-02-01',
+    ]);
+
+    expect($asesor->user->must_change_password)->toBeTrue()
+        ->and(Hash::check('66777888', $asesor->user->fresh()->password))->toBeTrue();
+});
+
+it('re-arms the change flag when an admin resets the password on edit', function () {
+    $asesor = Asesor::factory()->create();
+    $asesor->user->update(['must_change_password' => false]);
+
+    app(AsesorService::class)->update($asesor, [
+        'user' => ['password' => 'nueva-clave-99'],
+    ]);
+
+    expect($asesor->user->fresh()->must_change_password)->toBeTrue()
+        ->and(Hash::check('nueva-clave-99', $asesor->user->fresh()->password))->toBeTrue();
 });
 
 it('rejects a duplicated dni or correo without leaving rows behind', function (string $campo) {
@@ -191,6 +227,7 @@ it('updates persona, account and advisor fields and keeps a blank password', fun
         ->and($asesor->user->fresh()->name)->toBe('nuevo.nombre')
         ->and($asesor->user->fresh()->email)->toBe('nueva.cuenta@example.test')
         ->and($asesor->user->fresh()->getRawOriginal('password'))->toBe($password)
+        ->and($asesor->user->fresh()->must_change_password)->toBeFalse()
         ->and($asesor->fresh()->codigo_asesor)->toBe('ASR-0400')
         ->and($asesor->fresh()->fecha_ingreso->toDateString())->toBe('2026-03-01');
 });

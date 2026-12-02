@@ -49,7 +49,6 @@ it('rejects advisor account fields longer than their database columns', function
             'user' => [
                 'name' => str_repeat('a', 256),
                 'email' => str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 61).'.com',
-                'password' => 'secreto123',
             ],
             'codigo_asesor' => 'ASR-0001', 'fecha_ingreso' => '2026-01-15',
         ])

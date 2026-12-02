@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Enums\EstadoRegistro;
 use App\Models\Builders\DomainBuilder;
 use Filament\Models\Contracts\FilamentUser;
@@ -41,6 +40,7 @@ class User extends Authenticatable implements FilamentUser
         'email',
         'password',
         'active',
+        'must_change_password',
     ];
 
     /**
@@ -64,12 +64,8 @@ class User extends Authenticatable implements FilamentUser
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'active' => 'boolean',
+            'must_change_password' => 'boolean',
         ];
-    }
-
-    public function user()
-    {
-        return $this->hasOne(User::class, 'persona_id');
     }
 
     public function asesor()

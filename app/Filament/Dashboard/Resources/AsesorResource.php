@@ -161,10 +161,11 @@ class AsesorResource extends Resource
                                         ->prefixIcon('heroicon-o-envelope')
                                         ->unique(User::class, 'email', ignorable: fn (?Asesor $record) => $record?->user),
                                     Forms\Components\TextInput::make('user.password')
-                                        ->label('Contraseña')
+                                        ->label('Nueva contraseña')
+                                        ->helperText('Solo para restablecer. Si se fija, el asesor deberá cambiarla al entrar. En el alta la contraseña inicial es el DNI.')
                                         ->password()
                                         ->prefixIcon('heroicon-o-lock-closed')
-                                        ->required(fn (string $operation): bool => $operation === 'create')
+                                        ->hiddenOn('create')
                                         ->dehydrated(fn (?string $state): bool => filled($state)),
                                 ])->columns(2),
                             ]),
