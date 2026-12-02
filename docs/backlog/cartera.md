@@ -15,4 +15,4 @@
 | R1.4 | Credenciales de primer acceso del asesor | `terminado` | R1.2 | §5 CU-2 | `../../odd/tasks/r1.4-credenciales-asesor.md` | `34f2d76` |
 | R2.1 | Alta y edición de cliente | `terminado` | R1.2 | §5 CU-4 | `../../odd/tasks/r2.1-alta-cliente.md` | `190e846` |
 | R2.2 | Cambio de asesor | `terminado` | R2.1 | §5 CU-5 | `../../odd/tasks/r2.2-cambio-asesor.md` | `87ead82` |
-| R2.3 | Retiro lógico de cliente | `por_hacer` | R2.1 | §5 CU-6 | — | — |
+| R2.3 | Retiro lógico de cliente | `terminado` | R2.1 | §5 CU-6 | `../../odd/tasks/r2.3-retiro-cliente.md` | `e4e8c71` |

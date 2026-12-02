@@ -4,6 +4,7 @@ use App\Aplicacion\Cartera\ClienteService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\CreateCliente;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\EditCliente;
+use App\Filament\Dashboard\Resources\GrupoResource;
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
@@ -339,4 +340,86 @@ it('shows the advisor select to an advisor only when editing', function (): void
 
     Livewire::actingAs($user)->test(EditCliente::class, ['record' => $client->getRouteKey()])
         ->assertFormFieldExists('asesor_id', checkFieldUsing: fn (Select $field): bool => $field->isVisible());
+});
+
+it('retira un cliente con motivo conservando la fila', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+
+    app(ClienteService::class)->retirar($client, 'Cliente trasladado de ciudad');
+
+    expect($client->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($client->fresh()->motivo_retiro)->toBe('Cliente trasladado de ciudad');
+});
+
+it('rechaza retirar un cliente con préstamo no terminal o membresía vigente', function (): void {
+    $withLoan = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    Prestamo::factory()->individual()->create(['cliente_id' => $withLoan->id]);
+
+    $withMembership = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    $group = Grupo::factory()->create(['asesor_id' => $this->advisor->id]);
+    GrupoCliente::factory()->create(['grupo_id' => $group->id, 'cliente_id' => $withMembership->id]);
+
+    $alreadyRetired = Cliente::factory()->create([
+        'asesor_id' => $this->advisor->id,
+        'estado' => EstadoRegistro::Inactivo,
+    ]);
+
+    expect(fn () => app(ClienteService::class)->retirar($withLoan, 'prueba'))->toThrow(DomainException::class)
+        ->and(fn () => app(ClienteService::class)->retirar($withMembership, 'prueba'))->toThrow(DomainException::class)
+        ->and(fn () => app(ClienteService::class)->retirar($alreadyRetired, 'prueba'))->toThrow(DomainException::class)
+        ->and($withLoan->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($withMembership->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($withLoan->fresh()->motivo_retiro)->toBeNull();
+});
+
+it('permite retirar un cliente con sólo préstamos terminales', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    Prestamo::factory()->individual()->create(['cliente_id' => $client->id, 'estado' => 'finalizado']);
+
+    app(ClienteService::class)->retirar($client, 'Préstamo finalizado');
+
+    expect($client->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($client->fresh()->motivo_retiro)->toBe('Préstamo finalizado');
+});
+
+it('retira desde la ficha con motivo y el rechazo de dominio es visible', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    Prestamo::factory()->individual()->create(['cliente_id' => $client->id]);
+
+    Livewire::actingAs($this->admin)->test(EditCliente::class, ['record' => $client->getRouteKey()])
+        ->callAction('inactivar', data: ['motivo' => 'Retiro con deuda']);
+
+    expect($client->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($client->fresh()->motivo_retiro)->toBeNull();
+
+    $clean = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+
+    Livewire::actingAs($this->admin)->test(EditCliente::class, ['record' => $clean->getRouteKey()])
+        ->callAction('inactivar', data: ['motivo' => 'Retiro voluntario'])
+        ->assertHasNoActionErrors();
+
+    expect($clean->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($clean->fresh()->motivo_retiro)->toBe('Retiro voluntario');
+});
+
+it('reactiva un cliente limpiando el motivo del retiro', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    app(ClienteService::class)->retirar($client, 'Temporal');
+
+    Livewire::actingAs($this->admin)->test(EditCliente::class, ['record' => $client->getRouteKey()])
+        ->callAction('activar');
+
+    expect($client->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($client->fresh()->motivo_retiro)->toBeNull();
+});
+
+it('excluye de los selectores de grupo al cliente retirado', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    $this->actingAs($this->admin);
+
+    expect(GrupoResource::clienteOptions($this->advisor->id))->toHaveKey($client->id);
+
+    app(ClienteService::class)->retirar($client, 'Retiro');
+
+    expect(GrupoResource::clienteOptions($this->advisor->id))->not->toHaveKey($client->id);
 });

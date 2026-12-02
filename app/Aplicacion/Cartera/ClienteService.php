@@ -86,6 +86,37 @@ class ClienteService
     }
 
     /**
+     * Logical retirement (CU-6): the row survives, `estado` goes inactive and
+     * the motivo is stored. Guarded by INV-CAR-6: no current membership and
+     * no non-terminal loans; otherwise the portfolio must be handled first.
+     */
+    public function retirar(Cliente $client, string $motivo): Cliente
+    {
+        return DB::transaction(function () use ($client, $motivo): Cliente {
+            $client = Cliente::query()->lockForUpdate()->findOrFail($client->id);
+
+            if ($client->estado !== EstadoRegistro::Activo) {
+                throw new DomainException('El cliente ya está inactivo.');
+            }
+
+            if (GrupoCliente::query()->where('cliente_id', $client->id)->whereNull('fecha_salida')->lockForUpdate()->exists()) {
+                throw new DomainException('No se puede retirar un cliente con membresía vigente. Gestione su salida desde el grupo.');
+            }
+
+            if ($client->prestamosNoTerminales()->lockForUpdate()->exists()) {
+                throw new DomainException('No se puede retirar un cliente con préstamos no terminales. Reasigne la cartera primero.');
+            }
+
+            $client->update([
+                'estado' => EstadoRegistro::Inactivo,
+                'motivo_retiro' => $motivo,
+            ]);
+
+            return $client;
+        });
+    }
+
+    /**
      * The target advisor must exist and be active (CU-4/CU-5 precondition),
      * enforced by the service and not only by the form schema.
      */
