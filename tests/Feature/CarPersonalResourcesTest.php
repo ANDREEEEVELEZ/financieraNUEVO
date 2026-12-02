@@ -4,6 +4,7 @@ use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages\CreateAsesor;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\CreateCliente;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\EditCliente;
+use App\Filament\Dashboard\Resources\ClienteResource\Pages\ListClientes;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages\CreateGrupo;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages\EditGrupo;
 use App\Filament\Dashboard\Resources\GrupoResource\Pages\ListGrupos;
@@ -229,17 +230,35 @@ it('inactiva un cliente sin borrar la fila', function (): void {
 
     Livewire::actingAs($cartera['user'])
         ->test(EditCliente::class, ['record' => $cartera['cliente']->getRouteKey()])
-        ->callAction('inactivar');
+        ->callAction('inactivar', data: ['motivo' => 'Retiro de cartera']);
 
     $cliente = Cliente::query()->find($cartera['cliente']->id);
 
     expect($cliente)->not->toBeNull()
-        ->and($cliente->estado)->toBe(EstadoRegistro::Inactivo);
+        ->and($cliente->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($cliente->motivo_retiro)->toBe('Retiro de cartera');
 
     $this->assertDatabaseHas('clientes', [
         'id' => $cartera['cliente']->id,
         'estado' => EstadoRegistro::Inactivo->value,
+        'motivo_retiro' => 'Retiro de cartera',
     ]);
+});
+
+it('inactiva en lote sólo a los clientes sin guardas bloqueantes', function (): void {
+    $cartera = ($this->createPortfolio)('11111111', '21111111', 'A');
+    $admin = ($this->createSuperAdmin)();
+    $limpio = Cliente::factory()->create(['asesor_id' => $cartera['asesor']->id]);
+    $conDeuda = Cliente::factory()->create(['asesor_id' => $cartera['asesor']->id]);
+    Prestamo::factory()->individual()->create(['cliente_id' => $conDeuda->id]);
+
+    Livewire::actingAs($admin)->test(ListClientes::class)
+        ->callTableBulkAction('inactivar', [$limpio, $conDeuda], ['motivo' => 'Limpieza de cartera']);
+
+    expect($limpio->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($limpio->fresh()->motivo_retiro)->toBe('Limpieza de cartera')
+        ->and($conDeuda->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($conDeuda->fresh()->motivo_retiro)->toBeNull();
 });
 
 it('crea un grupo con integrantes y líder usando el servicio de membresía', function (): void {

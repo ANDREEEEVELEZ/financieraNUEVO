@@ -8,6 +8,8 @@ use App\Filament\Dashboard\Resources\ClienteResource;
 use DomainException;
 use Filament\Actions;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
@@ -58,21 +60,41 @@ class EditCliente extends EditRecord
                 ->action(function (): void {
                     Gate::authorize('update', $this->record);
 
-                    $this->record->update(['estado' => EstadoRegistro::Activo]);
+                    // A reactivated client does not keep a stale retirement motivo.
+                    $this->record->update([
+                        'estado' => EstadoRegistro::Activo,
+                        'motivo_retiro' => null,
+                    ]);
                 }),
             Actions\Action::make('inactivar')
                 ->label('Inactivar')
                 ->icon('heroicon-o-x-circle')
                 ->color('danger')
                 ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Activo)
-                ->requiresConfirmation()
+                ->form([
+                    Textarea::make('motivo')
+                        ->label('Motivo del retiro')
+                        ->required()
+                        ->maxLength(255)
+                        ->rows(2),
+                ])
                 ->modalHeading('¿Inactivar cliente?')
-                ->modalDescription('El cliente quedará inactivo y su historial se mantendrá en el sistema.')
+                ->modalDescription('El cliente quedará inactivo, dejará de aparecer en selectores nuevos y su historial se mantendrá en el sistema.')
                 ->modalSubmitActionLabel('Sí, inactivar')
-                ->action(function (): void {
+                ->action(function (array $data): void {
                     Gate::authorize('update', $this->record);
 
-                    $this->record->update(['estado' => EstadoRegistro::Inactivo]);
+                    try {
+                        app(ClienteService::class)->retirar($this->record, $data['motivo']);
+                    } catch (DomainException $exception) {
+                        Notification::make()
+                            ->danger()
+                            ->title('No se pudo inactivar el cliente')
+                            ->body($exception->getMessage())
+                            ->send();
+
+                        return;
+                    }
 
                     $this->redirect(static::getResource()::getUrl('index'));
                 }),

@@ -23,6 +23,7 @@ class Cliente extends DomainModel
         'ciclo',
         'elegibilidad',
         'motivo_no_apto',
+        'motivo_retiro',
         'castigo_hasta',
         'elegibilidad_por_id',
         'elegibilidad_en',

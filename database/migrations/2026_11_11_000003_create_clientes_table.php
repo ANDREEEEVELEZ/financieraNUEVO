@@ -20,6 +20,7 @@ return new class extends Migration
             $table->unsignedTinyInteger('ciclo')->default(1);
             $table->string('elegibilidad', 20)->default('apto');
             $table->string('motivo_no_apto', 255)->nullable();
+            $table->string('motivo_retiro', 255)->nullable();
             $table->date('castigo_hasta')->nullable();
             $table->foreignId('elegibilidad_por_id')->nullable()->constrained('users')->restrictOnDelete();
             $table->timestamp('elegibilidad_en')->nullable();

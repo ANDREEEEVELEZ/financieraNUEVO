@@ -2,12 +2,14 @@
 
 namespace App\Filament\Dashboard\Resources;
 
+use App\Aplicacion\Cartera\ClienteService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages;
 use App\Filament\Widgets\ClienteStatsWidget;
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Persona;
+use DomainException;
 use Filament\Facades\Filament;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -17,6 +19,7 @@ use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 
 class ClienteResource extends Resource
@@ -250,7 +253,7 @@ class ClienteResource extends Resource
                     ->label('Activar')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Inactivo)
+                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Inactivo && Gate::forUser(Filament::auth()->user())->allows('update', $record))
                     ->requiresConfirmation()
                     ->modalHeading('¿Activar cliente?')
                     ->modalDescription('¿Estás seguro de que quieres activar este cliente?')
@@ -259,22 +262,39 @@ class ClienteResource extends Resource
                     ->action(function (Cliente $record): void {
                         Gate::authorize('update', $record);
 
-                        $record->update(['estado' => EstadoRegistro::Activo]);
+                        $record->update([
+                            'estado' => EstadoRegistro::Activo,
+                            'motivo_retiro' => null,
+                        ]);
                     }),
                 Tables\Actions\Action::make('inactivar')
                     ->label('Inactivar')
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
-                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Activo)
-                    ->requiresConfirmation()
+                    ->visible(fn (Cliente $record): bool => $record->estado === EstadoRegistro::Activo && Gate::forUser(Filament::auth()->user())->allows('update', $record))
+                    ->form([
+                        Forms\Components\Textarea::make('motivo')
+                            ->label('Motivo del retiro')
+                            ->required()
+                            ->maxLength(255)
+                            ->rows(2),
+                    ])
                     ->modalHeading('¿Inactivar cliente?')
-                    ->modalDescription('El cliente quedará inactivo y su historial se mantendrá en el sistema.')
+                    ->modalDescription('El cliente quedará inactivo, dejará de aparecer en selectores nuevos y su historial se mantendrá en el sistema.')
                     ->modalSubmitActionLabel('Sí, inactivar')
                     ->modalCancelActionLabel('No, cancelar')
-                    ->action(function (Cliente $record): void {
+                    ->action(function (Cliente $record, array $data): void {
                         Gate::authorize('update', $record);
 
-                        $record->update(['estado' => EstadoRegistro::Inactivo]);
+                        try {
+                            app(ClienteService::class)->retirar($record, $data['motivo']);
+                        } catch (DomainException $exception) {
+                            Notification::make()
+                                ->danger()
+                                ->title('No se pudo inactivar el cliente')
+                                ->body($exception->getMessage())
+                                ->send();
+                        }
                     }),
             ])
             ->bulkActions([
@@ -283,26 +303,34 @@ class ClienteResource extends Resource
                         ->label('Inactivar seleccionados')
                         ->icon('heroicon-o-x-circle')
                         ->color('danger')
-                        ->requiresConfirmation()
+                        ->form([
+                            Forms\Components\Textarea::make('motivo')
+                                ->label('Motivo del retiro')
+                                ->required()
+                                ->maxLength(255)
+                                ->rows(2),
+                        ])
                         ->modalHeading('Inactivar Clientes Seleccionados')
                         ->modalSubmitActionLabel('Sí, inactivar')
-                        ->action(function ($records): void {
-                            $count = 0;
+                        ->action(function (Collection $records, array $data): void {
+                            $retired = 0;
+                            $skipped = 0;
 
                             foreach ($records as $record) {
                                 Gate::authorize('update', $record);
 
-                                if ($record->estado !== EstadoRegistro::Activo) {
-                                    continue;
+                                try {
+                                    app(ClienteService::class)->retirar($record, $data['motivo']);
+                                    $retired++;
+                                } catch (DomainException) {
+                                    $skipped++;
                                 }
-
-                                $record->update(['estado' => EstadoRegistro::Inactivo]);
-                                $count++;
                             }
 
                             Notification::make()
-                                ->success()
-                                ->title($count > 0 ? 'Clientes inactivados' : 'Sin cambios')
+                                ->{$retired > 0 ? 'success' : 'warning'}()
+                                ->title($retired > 0 ? 'Clientes inactivados' : 'Sin cambios')
+                                ->body($skipped > 0 ? "{$skipped} cliente(s) no se pudieron inactivar (préstamo o membresía vigente)." : null)
                                 ->send();
                         })
                         ->deselectRecordsAfterCompletion(),
@@ -310,10 +338,9 @@ class ClienteResource extends Resource
                         ->label('Activar seleccionados')
                         ->icon('heroicon-o-check-circle')
                         ->color('success')
-                        ->requiresConfirmation()
                         ->modalHeading('Activar Clientes Seleccionados')
                         ->modalSubmitActionLabel('Sí, activar')
-                        ->action(function ($records): void {
+                        ->action(function (Collection $records): void {
                             $count = 0;
 
                             foreach ($records as $record) {
@@ -323,7 +350,10 @@ class ClienteResource extends Resource
                                     continue;
                                 }
 
-                                $record->update(['estado' => EstadoRegistro::Activo]);
+                                $record->update([
+                                    'estado' => EstadoRegistro::Activo,
+                                    'motivo_retiro' => null,
+                                ]);
                                 $count++;
                             }
 
