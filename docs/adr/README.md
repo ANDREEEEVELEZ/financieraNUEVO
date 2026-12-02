@@ -74,6 +74,7 @@ Prueba de humo:
 | [0009](0009-productos-financieros.md) | Producto como catálogo (`activo`/`inactivo`); «vigente» derivado de la ventana; `super_admin` administra, JC/JO leen métricas, Asesor solicita | aceptado | 0001 |
 | [0010](0010-graduacion-castigo-reingreso.md) | Graduación por cuatro reglas al cierre; el ciclo nunca baja por mal pago; la condonación castiga con reingreso en ciclo 1 | aceptado | 0003 |
 | [0011](0011-retanqueo.md) | Retanqueo como préstamo nuevo que consolida las últimas N cuotas, con guards y desembolso transaccional | aceptado | 0004 |
+| [0012](0012-credenciales-de-primer-acceso.md) | Contraseña inicial = DNI con bandera `must_change_password`; el panel bloquea hasta el cambio; login por correo | aceptado | — |
 
 ## Estados
 

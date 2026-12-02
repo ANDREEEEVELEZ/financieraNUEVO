@@ -72,7 +72,17 @@ es un hecho nuevo.
 - Los importes de otros asesores no aparecen en paneles agregados sin rol de
   jefatura.
 
-## 7. Huecos abiertos
+## 7. Credenciales de primer acceso
+
+- Toda cuenta creada por un tercero nace con contraseña inicial = DNI y la
+  bandera `users.must_change_password` (ADR 0012).
+- Mientras la bandera esté activa, el panel redirige toda ruta autenticada a
+  la página de cambio; el logout queda habilitado. Nadie opera con la
+  credencial inicial.
+- Restablecer la contraseña desde la edición re-arma la bandera.
+- El identificador de acceso es el correo, no el DNI.
+
+## 8. Huecos abiertos
 
 - Matriz fina de permisos por acción todavía no está escrita: hoy existe por
   resource. Se completa junto con cada rebanada, no de una vez.
