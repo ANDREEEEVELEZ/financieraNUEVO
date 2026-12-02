@@ -74,6 +74,17 @@ class ClientePolicy
         return $user->asesor !== null && $cliente->asesor_id === $user->asesor->id;
     }
 
+    /**
+     * A decision on eligibility is a credit act: JC, JO and super_admin may
+     * take it, but an advisor cannot (dominio crédito §7). The service
+     * re-enforces the same actor set.
+     */
+    public function cambiarElegibilidad(User $user, Cliente $cliente): bool
+    {
+        return $user->active
+            && $user->hasAnyRole(array_merge(self::WRITE_ROLES, ['Jefe de operaciones']));
+    }
+
     public function delete(User $user, Cliente $cliente): bool
     {
         return false;
