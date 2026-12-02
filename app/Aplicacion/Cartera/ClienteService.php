@@ -1,8 +1,9 @@
 <?php
 
-namespace App\Services;
+namespace App\Aplicacion\Cartera;
 
 use App\Enums\EstadoRegistro;
+use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\GrupoCliente;
 use App\Models\Persona;
@@ -20,6 +21,14 @@ class ClienteService
                 abort_if($advisorId === null, 403);
                 $data['asesor_id'] = $advisorId;
             }
+
+            // INV-CAR-10: an advisor is always required, rejected by the
+            // service before any row is written, not only by the UI schema.
+            if (empty($data['asesor_id'])) {
+                throw new DomainException('El asesor responsable es obligatorio.');
+            }
+
+            $this->requireActiveAsesor((int) $data['asesor_id'], 'El asesor responsable no existe o está inactivo.');
 
             $person = Persona::create($data['persona'] ?? []);
             unset($data['persona']);
@@ -48,6 +57,7 @@ class ClienteService
             }
 
             if (array_key_exists('asesor_id', $data) && (int) $data['asesor_id'] !== $client->asesor_id) {
+                $this->requireActiveAsesor((int) $data['asesor_id'], 'El asesor destino no existe o está inactivo.');
                 $data['asesor_desde'] = now()->toDateString();
                 $data['asesor_asignado_por_id'] = $user->id;
             }
@@ -61,5 +71,22 @@ class ClienteService
 
             return $client;
         });
+    }
+
+    /**
+     * The target advisor must exist and be active (CU-4/CU-5 precondition),
+     * enforced by the service and not only by the form schema.
+     */
+    private function requireActiveAsesor(int $asesorId, string $message): void
+    {
+        $exists = Asesor::query()
+            ->whereKey($asesorId)
+            ->where('estado', EstadoRegistro::Activo->value)
+            ->lockForUpdate()
+            ->exists();
+
+        if (! $exists) {
+            throw new DomainException($message);
+        }
     }
 }

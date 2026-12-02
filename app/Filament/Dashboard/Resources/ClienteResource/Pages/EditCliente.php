@@ -2,9 +2,9 @@
 
 namespace App\Filament\Dashboard\Resources\ClienteResource\Pages;
 
+use App\Aplicacion\Cartera\ClienteService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource;
-use App\Services\ClienteService;
 use DomainException;
 use Filament\Actions;
 use Filament\Facades\Filament;

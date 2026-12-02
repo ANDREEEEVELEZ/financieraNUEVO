@@ -2,11 +2,13 @@
 
 namespace App\Filament\Dashboard\Resources\ClienteResource\Pages;
 
+use App\Aplicacion\Cartera\ClienteService;
 use App\Filament\Dashboard\Resources\ClienteResource;
-use App\Services\ClienteService;
+use DomainException;
 use Filament\Facades\Filament;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Validation\ValidationException;
 
 class CreateCliente extends CreateRecord
 {
@@ -14,7 +16,11 @@ class CreateCliente extends CreateRecord
 
     protected function handleRecordCreation(array $data): Model
     {
-        return app(ClienteService::class)->create($data, Filament::auth()->user());
+        try {
+            return app(ClienteService::class)->create($data, Filament::auth()->user());
+        } catch (DomainException $exception) {
+            throw ValidationException::withMessages(['data.asesor_id' => $exception->getMessage()]);
+        }
     }
 
     protected function getRedirectUrl(): string
