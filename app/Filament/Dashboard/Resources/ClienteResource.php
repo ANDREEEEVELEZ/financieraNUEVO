@@ -126,6 +126,8 @@ class ClienteResource extends Resource
                                 Forms\Components\TextInput::make('ciclo')
                                     ->label('Ciclo')
                                     ->required()
+                                    ->numeric()
+                                    ->minValue(1)
                                     ->maxLength(50)
                                     ->prefixIcon('heroicon-o-arrow-path-rounded-square'),
                                 Forms\Components\Select::make('condicion_vivienda')
@@ -161,8 +163,8 @@ class ClienteResource extends Resource
                                     ->searchable()
                                     ->preload()
                                     ->exists(table: Asesor::class, column: 'id', modifyRuleUsing: fn (\Illuminate\Validation\Rules\Exists $rule) => $rule->where('estado', EstadoRegistro::Activo->value))
-                                    ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
-                                    ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
+                                    ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos']))
+                                    ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos']))
                                     ->helperText('Seleccione el asesor responsable para este cliente.')
                                     ->prefixIcon('heroicon-o-user-group'),
                             ])->columns(2),
@@ -173,10 +175,8 @@ class ClienteResource extends Resource
     public static function table(Table $table): Table
     {
         $columns = [
-            Tables\Columns\TextColumn::make('persona.dni')
-                ->label('DNI')
-                ->sortable()
-                ->searchable(),
+            // Personal data (DNI, celular, correo) stays in the record page only,
+            // never in listings (PRD cartera §8, dominio §7).
             Tables\Columns\TextColumn::make('persona.nombre')
                 ->label('Nombre')
                 ->sortable()
@@ -185,8 +185,6 @@ class ClienteResource extends Resource
                 ->label('Apellidos')
                 ->sortable()
                 ->searchable(),
-            Tables\Columns\TextColumn::make('persona.celular')
-                ->label('Celular'),
             Tables\Columns\TextColumn::make('infocorp')
                 ->label('Infocorp'),
             Tables\Columns\TextColumn::make('ciclo')

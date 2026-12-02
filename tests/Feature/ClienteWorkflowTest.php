@@ -1,5 +1,6 @@
 <?php
 
+use App\Aplicacion\Cartera\ClienteService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\CreateCliente;
 use App\Filament\Dashboard\Resources\ClienteResource\Pages\EditCliente;
@@ -9,8 +10,9 @@ use App\Models\Grupo;
 use App\Models\GrupoCliente;
 use App\Models\Persona;
 use App\Models\User;
-use App\Services\ClienteService;
+use DomainException;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -21,7 +23,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('dashboard'));
-    foreach (['super_admin', 'Asesor'] as $role) {
+    foreach (['super_admin', 'Asesor', 'Jefe de creditos'] as $role) {
         Role::firstOrCreate(['name' => $role, 'guard_name' => 'web']);
     }
     app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -225,4 +227,78 @@ it('allows individual reassignment after membership has ended', function (): voi
     expect($client->fresh()->asesor_id)->toBe($other->id)
         ->and($group->fresh()->asesor_id)->toBe($this->advisor->id)
         ->and($membership->fresh()->getRawOriginal())->toBe($membershipBefore);
+});
+
+it('rejects a client created without an advisor before touching personas', function (): void {
+    $persons = Persona::count();
+    $clients = Cliente::count();
+
+    expect(fn () => app(ClienteService::class)->create(
+        ['persona' => $this->personaData] + $this->clientData,
+        $this->admin,
+    ))->toThrow(DomainException::class, 'El asesor responsable es obligatorio.');
+
+    expect(Persona::count())->toBe($persons)->and(Cliente::count())->toBe($clients);
+});
+
+it('rejects a client created for an inactive or missing advisor', function (): void {
+    $inactive = Asesor::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $persons = Persona::count();
+    $clients = Cliente::count();
+
+    expect(fn () => app(ClienteService::class)->create(
+        ['persona' => $this->personaData, 'asesor_id' => $inactive->id] + $this->clientData,
+        $this->admin,
+    ))->toThrow(DomainException::class, 'El asesor responsable no existe o está inactivo.');
+
+    expect(fn () => app(ClienteService::class)->create(
+        ['persona' => $this->personaData, 'asesor_id' => 999999999] + $this->clientData,
+        $this->admin,
+    ))->toThrow(DomainException::class, 'El asesor responsable no existe o está inactivo.');
+
+    expect(Persona::count())->toBe($persons)->and(Cliente::count())->toBe($clients);
+});
+
+it('rejects a reassignment towards an inactive or missing advisor', function (): void {
+    $client = Cliente::factory()->create(['asesor_id' => $this->advisor->id]);
+    $inactive = Asesor::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $before = $client->fresh()->getRawOriginal();
+
+    expect(fn () => app(ClienteService::class)->update($client, ['asesor_id' => $inactive->id], $this->admin))
+        ->toThrow(DomainException::class, 'El asesor destino no existe o está inactivo.');
+
+    expect(fn () => app(ClienteService::class)->update($client, ['asesor_id' => 999999999], $this->admin))
+        ->toThrow(DomainException::class, 'El asesor destino no existe o está inactivo.');
+
+    expect($client->fresh()->getRawOriginal())->toBe($before);
+});
+
+it('lets Jefe de creditos choose the advisor when creating a client', function (): void {
+    $jefe = User::factory()->create();
+    $jefe->assignRole('Jefe de creditos');
+
+    Livewire::actingAs($jefe)->test(CreateCliente::class)
+        ->assertFormFieldExists('asesor_id', checkFieldUsing: fn (Select $field): bool => $field->isVisible() && $field->isRequired());
+
+    Livewire::actingAs($jefe)->test(CreateCliente::class)
+        ->fillForm(['persona' => $this->personaData, 'asesor_id' => $this->advisor->id] + $this->clientData)
+        ->call('create')->assertHasNoFormErrors();
+
+    $client = Cliente::query()->whereRelation('persona', 'dni', '87654321')->firstOrFail();
+    expect($client->asesor_id)->toBe($this->advisor->id)
+        ->and($client->creado_por_id)->toBe($jefe->id)
+        ->and($client->estado)->toBe(EstadoRegistro::Activo);
+});
+
+it('rejects a duplicate DNI at the schema without persisting', function (): void {
+    Persona::factory()->create(['dni' => '87654321', 'correo' => 'previa@example.test']);
+    $persons = Persona::count();
+    $clients = Cliente::count();
+
+    Livewire::actingAs($this->admin)->test(CreateCliente::class)
+        ->fillForm(['persona' => $this->personaData, 'asesor_id' => $this->advisor->id] + $this->clientData)
+        ->call('create')
+        ->assertHasFormErrors(['persona.dni']);
+
+    expect(Persona::count())->toBe($persons)->and(Cliente::count())->toBe($clients);
 });
