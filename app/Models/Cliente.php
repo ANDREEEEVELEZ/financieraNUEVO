@@ -83,7 +83,7 @@ class Cliente extends DomainModel
     public function prestamosNoTerminales(): HasMany
     {
         return $this->prestamos()
-            ->whereIn('prestamos.estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES);
+            ->whereIn('prestamos.estado', Grupo::estadosPrestamoNoTerminales());
     }
 
     public function tienePrestamosNoTerminales(): bool

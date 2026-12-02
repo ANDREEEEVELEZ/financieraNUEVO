@@ -1,6 +1,7 @@
 <?php
 
 use App\Aplicacion\Grupos\GrupoMembershipService;
+use App\Enums\EstadoPrestamo;
 use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
 use App\Models\Grupo;
@@ -116,19 +117,11 @@ it('puede remover integrante con prestamo terminal', function (string $estado): 
     $this->assertFalse($grupo->clientes()->where('clientes.id', $cliente->id)->exists());
 })->with('terminalLoanStates');
 
-dataset('nonTerminalLoanStates', array_map(fn (string $estado): array => [$estado], [
-    'pendiente',
-    'observado',
-    'aprobado',
-    'firmado',
-    'activo',
-]));
+dataset('nonTerminalLoanStates', array_map(fn (string $estado): array => [$estado], Grupo::estadosPrestamoNoTerminales()));
 
-dataset('terminalLoanStates', array_map(fn (string $estado): array => [$estado], [
-    'finalizado',
-    'rechazado',
-    'cancelado',
-]));
+dataset('terminalLoanStates', array_map(fn (string $estado): array => [$estado],
+    array_map(fn (EstadoPrestamo $estado): string => $estado->value,
+        array_filter(EstadoPrestamo::cases(), fn (EstadoPrestamo $estado): bool => $estado->esTerminal()))));
 
 it('puede transferir integrante sin prestamos', function (): void {
     $grupoOrigen = Grupo::factory()->create();
@@ -269,6 +262,9 @@ it('reasigna el asesor del grupo y sus integrantes actuales sin alterar el histo
     $anterior = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $this->service->addMember($grupo, $anterior);
     $this->service->removeMember($grupo, $anterior);
+    // removeMember deactivated the empty group on a fresh instance; reload
+    // before flipping the state so the update actually writes.
+    $grupo->refresh();
     $grupo->update(['estado' => EstadoRegistro::Activo]);
     $this->service->addMember($grupo, $actual);
     $asesorAnterior = $anterior->fresh()->asesor_id;
@@ -279,4 +275,69 @@ it('reasigna el asesor del grupo y sus integrantes actuales sin alterar el histo
     $this->assertSame($destino->asesor_id, $actual->fresh()->asesor_id);
     $this->assertSame($asesorAnterior, $anterior->fresh()->asesor_id);
     $this->assertSame(1, $grupo->exIntegrantes()->count());
+});
+
+it('rechaza la transferencia hacia un grupo inactivo', function (): void {
+    $origen = Grupo::factory()->create();
+    $destino = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $cliente = Cliente::factory()->create(['asesor_id' => $origen->asesor_id]);
+    $this->service->addMember($origen, $cliente);
+    $before = GrupoCliente::query()->where('cliente_id', $cliente->id)->firstOrFail()->getRawOriginal();
+
+    try {
+        $this->service->transferMember($origen, $destino, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede transferir integrantes a un grupo inactivo.', $exception->getMessage());
+    }
+
+    $this->assertSame($before, GrupoCliente::query()->where('cliente_id', $cliente->id)->firstOrFail()->getRawOriginal());
+});
+
+it('rechaza la transferencia desde un grupo inactivo', function (): void {
+    $origen = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $destino = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $origen->asesor_id]);
+    $membership = GrupoCliente::factory()->create(['grupo_id' => $origen->id, 'cliente_id' => $cliente->id]);
+    $before = $membership->fresh()->getRawOriginal();
+
+    try {
+        $this->service->transferMember($origen, $destino, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede transferir integrantes de un grupo inactivo.', $exception->getMessage());
+    }
+
+    $this->assertSame($before, $membership->fresh()->getRawOriginal());
+    $this->assertSame(0, $destino->todosLosIntegrantes()->count());
+});
+
+it('rechaza el alta de un integrante en un grupo inactivo', function (): void {
+    $grupo = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+
+    try {
+        $this->service->addMember($grupo, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede modificar la composición de un grupo inactivo.', $exception->getMessage());
+    }
+
+    $this->assertSame(0, $grupo->todosLosIntegrantes()->count());
+});
+
+it('rechaza la baja de un integrante en un grupo inactivo', function (): void {
+    $grupo = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+    $membership = GrupoCliente::factory()->create(['grupo_id' => $grupo->id, 'cliente_id' => $cliente->id]);
+    $before = $membership->fresh()->getRawOriginal();
+
+    try {
+        $this->service->removeMember($grupo, $cliente);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede modificar la composición de un grupo inactivo.', $exception->getMessage());
+    }
+
+    $this->assertSame($before, $membership->fresh()->getRawOriginal());
 });

@@ -13,6 +13,7 @@ use App\Models\ProductoFinanciero;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
@@ -504,6 +505,31 @@ it('rejects inactive advisors on ordinary edits without changing the portfolio',
     expect($group->fresh()->asesor_id)->toBe($advisor->id)
         ->and($group->fresh()->nombre)->toBe($name)
         ->and($member->fresh()->asesor_id)->toBe($advisor->id);
+});
+
+it('renders the group table within a flat query budget', function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+    for ($i = 0; $i < 8; $i++) {
+        $group = Grupo::factory()->create(['nombre' => "Grupo presupuesto {$i}"]);
+        $lider = Cliente::factory()->create(['asesor_id' => $group->asesor_id]);
+        $miembro = Cliente::factory()->create(['asesor_id' => $group->asesor_id]);
+        $ex = Cliente::factory()->create(['asesor_id' => $group->asesor_id]);
+        GrupoCliente::factory()->create(['grupo_id' => $group->id, 'cliente_id' => $lider->id, 'rol' => GrupoCliente::ROL_LIDER]);
+        GrupoCliente::factory()->create(['grupo_id' => $group->id, 'cliente_id' => $miembro->id]);
+        GrupoCliente::factory()->create(['grupo_id' => $group->id, 'cliente_id' => $ex->id, 'fecha_salida' => '2026-01-01']);
+    }
+
+    $queries = 0;
+    DB::listen(function () use (&$queries): void {
+        $queries++;
+    });
+
+    Livewire::actingAs($admin)->test(ListGrupos::class)->assertSuccessful()->assertSeeText('Grupo presupuesto 7');
+
+    expect($queries)->toBeLessThan(45);
 });
 
 it('preserves the portfolio when a service update omits the advisor', function () {

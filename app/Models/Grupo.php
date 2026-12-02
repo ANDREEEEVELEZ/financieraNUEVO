@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\EstadoPrestamo;
 use App\Enums\EstadoRegistro;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -11,13 +12,19 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Grupo extends DomainModel
 {
-    public const ESTADOS_PRESTAMO_NO_TERMINALES = [
-        'pendiente',
-        'observado',
-        'aprobado',
-        'firmado',
-        'activo',
-    ];
+    /**
+     * Non-terminal loan states (dominio §4 INV-GRU-4), derived from the
+     * EstadoPrestamo enum so the list can never drift from it.
+     *
+     * @return list<string>
+     */
+    public static function estadosPrestamoNoTerminales(): array
+    {
+        return array_map(
+            fn (EstadoPrestamo $estado): string => $estado->value,
+            array_filter(EstadoPrestamo::cases(), fn (EstadoPrestamo $estado): bool => ! $estado->esTerminal()),
+        );
+    }
 
     protected $table = 'grupos';
 
@@ -81,6 +88,16 @@ class Grupo extends DomainModel
         return $this->hasMany(Prestamo::class, 'grupo_id');
     }
 
+    /**
+     * Non-terminal loans of the group (dominio §4 INV-GRU-4). Exposed as a
+     * relationship so list screens can withCount instead of querying per row.
+     */
+    public function prestamosNoTerminales(): HasMany
+    {
+        return $this->hasMany(Prestamo::class, 'grupo_id')
+            ->whereIn('prestamos.estado', self::estadosPrestamoNoTerminales());
+    }
+
     public function asesor(): BelongsTo
     {
         return $this->belongsTo(Asesor::class, 'asesor_id');
@@ -102,9 +119,7 @@ class Grupo extends DomainModel
      */
     public function tienePrestamosNoTerminados(): bool
     {
-        return $this->prestamos()
-            ->whereIn('estado', self::ESTADOS_PRESTAMO_NO_TERMINALES)
-            ->exists();
+        return $this->prestamosNoTerminales()->exists();
     }
 
     /**
@@ -117,20 +132,30 @@ class Grupo extends DomainModel
 
     public function getIntegrantesNombresAttribute(): string
     {
-        return $this->clientes()->with('persona')->get()->map(function (Cliente $cliente): string {
-            return $cliente->persona->nombre.' '.$cliente->persona->apellidos;
-        })->implode(', ');
+        // Loaded relation first (list screens eager-load it); one lazy load
+        // otherwise. Never a fresh query when the relation is already loaded.
+        return $this->clientes->loadMissing('persona')
+            ->map(function (Cliente $cliente): string {
+                return $cliente->persona
+                    ? $cliente->persona->nombre.' '.$cliente->persona->apellidos
+                    : 'Cliente #'.$cliente->id;
+            })
+            ->implode(', ');
     }
 
     public function getExIntegrantesNombresAttribute(): string
     {
-        return $this->exIntegrantes()->with('persona')->get()->map(function (Cliente $cliente): string {
-            $fechaSalida = $cliente->pivot->fecha_salida
-                ? ' (Salió: '.Carbon::parse($cliente->pivot->fecha_salida)->format('d/m/Y').')'
-                : '';
+        return $this->exIntegrantes->loadMissing('persona')
+            ->map(function (Cliente $cliente): string {
+                $fechaSalida = $cliente->pivot->fecha_salida
+                    ? ' (Salió: '.Carbon::parse($cliente->pivot->fecha_salida)->format('d/m/Y').')'
+                    : '';
 
-            return $cliente->persona->nombre.' '.$cliente->persona->apellidos.$fechaSalida;
-        })->implode(', ');
+                return ($cliente->persona
+                    ? $cliente->persona->nombre.' '.$cliente->persona->apellidos
+                    : 'Cliente #'.$cliente->id).$fechaSalida;
+            })
+            ->implode(', ');
     }
 
     /**
