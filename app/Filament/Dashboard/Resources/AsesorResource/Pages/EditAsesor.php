@@ -2,9 +2,9 @@
 
 namespace App\Filament\Dashboard\Resources\AsesorResource\Pages;
 
+use App\Aplicacion\Cartera\AsesorService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource;
-use App\Services\AsesorService;
 use DomainException;
 use Filament\Actions;
 use Filament\Notifications\Notification;

@@ -1,11 +1,11 @@
 <?php
 
+use App\Aplicacion\Cartera\AsesorService;
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
 use App\Models\Grupo;
 use App\Models\Persona;
 use App\Models\User;
-use App\Services\AsesorService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;

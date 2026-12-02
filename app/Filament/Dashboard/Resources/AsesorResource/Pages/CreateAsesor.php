@@ -2,8 +2,8 @@
 
 namespace App\Filament\Dashboard\Resources\AsesorResource\Pages;
 
+use App\Aplicacion\Cartera\AsesorService;
 use App\Filament\Dashboard\Resources\AsesorResource;
-use App\Services\AsesorService;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
 

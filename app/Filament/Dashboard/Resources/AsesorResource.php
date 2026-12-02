@@ -3,12 +3,12 @@
 namespace App\Filament\Dashboard\Resources;
 
 use App\Aplicacion\Cartera\AsesorCarteraQuery;
+use App\Aplicacion\Cartera\AsesorService;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages;
 use App\Models\Asesor;
 use App\Models\Persona;
 use App\Models\User;
-use App\Services\AsesorService;
 use DomainException;
 use Filament\Facades\Filament;
 use Filament\Forms;

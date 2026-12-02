@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Services;
+namespace App\Aplicacion\Cartera;
 
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
