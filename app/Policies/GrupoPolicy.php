@@ -16,7 +16,7 @@ class GrupoPolicy
 {
     private const ADMIN_ROLES = ['super_admin', 'Jefe de operaciones', 'Jefe de creditos'];
 
-    private const CREATE_ROLES = ['super_admin', 'Jefe de operaciones'];
+    private const WRITE_ROLES = ['super_admin', 'Jefe de creditos'];
 
     public function viewAny(User $user): bool
     {
@@ -44,13 +44,17 @@ class GrupoPolicy
         return $user->asesor !== null && $grupo->asesor_id === $user->asesor->id;
     }
 
+    /**
+     * Writing a group belongs to super_admin, Jefe de creditos and an advisor
+     * with a profile. Jefe de operaciones stays read-only (dominio grupo §5).
+     */
     public function create(User $user): bool
     {
         if (! $user->active) {
             return false;
         }
 
-        if ($user->hasAnyRole(self::CREATE_ROLES)) {
+        if ($user->hasAnyRole(self::WRITE_ROLES)) {
             return true;
         }
 
@@ -59,7 +63,15 @@ class GrupoPolicy
 
     public function update(User $user, Grupo $grupo): bool
     {
-        return $this->view($user, $grupo);
+        if (! $this->create($user)) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(self::WRITE_ROLES)) {
+            return true;
+        }
+
+        return $user->asesor !== null && $grupo->asesor_id === $user->asesor->id;
     }
 
     public function delete(User $user, Grupo $grupo): bool
