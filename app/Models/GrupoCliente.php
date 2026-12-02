@@ -48,6 +48,20 @@ class GrupoCliente extends DomainModel
         return (string) $this->rol === self::ROL_LIDER;
     }
 
+    /**
+     * Latest fecha_ingreso among the current memberships of the given
+     * clients: the minimum date a departure form may accept
+     * (INV-MEM-2: fecha_salida is never before fecha_ingreso).
+     */
+    public static function fechaIngresoMaximaVigente(mixed $groupId, array $clientIds): ?string
+    {
+        return static::query()
+            ->where('grupo_id', $groupId)
+            ->whereIn('cliente_id', $clientIds)
+            ->whereNull('fecha_salida')
+            ->max('fecha_ingreso');
+    }
+
     public function isActive(): bool
     {
         return $this->fecha_salida === null && $this->estado === EstadoRegistro::Activo;

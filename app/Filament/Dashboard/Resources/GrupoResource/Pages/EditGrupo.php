@@ -94,7 +94,7 @@ class EditGrupo extends EditRecord
                         ->required(),
                     DatePicker::make('fecha_salida')
                         ->label('Fecha de salida')
-                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($this->record->id, (array) $get('cliente_id')))
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoCliente::fechaIngresoMaximaVigente($this->record->id, (array) $get('cliente_id')))
                         ->default(now())
                         ->required(),
                 ])
@@ -144,7 +144,7 @@ class EditGrupo extends EditRecord
                         ->required(),
                     DatePicker::make('fecha_salida')
                         ->label('Fecha de transferencia')
-                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($this->record->id, (array) $get('cliente_id')))
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoCliente::fechaIngresoMaximaVigente($this->record->id, (array) $get('cliente_id')))
                         ->default(now())
                         ->required(),
                 ])
@@ -179,27 +179,6 @@ class EditGrupo extends EditRecord
                         ->send();
 
                     $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
-                }),
-            Actions\Action::make('activar')
-                ->label('Activar')
-                ->icon('heroicon-o-check-circle')
-                ->color('success')
-                ->visible(fn (): bool => $this->record->estado === EstadoRegistro::Inactivo)
-                ->requiresConfirmation()
-                ->modalHeading('¿Activar grupo?')
-                ->modalSubmitActionLabel('Sí, activar')
-                ->form(fn (): array => GrupoResource::activationForm($this->record))
-                ->action(function (array $data): void {
-                    Gate::authorize('update', $this->record);
-
-                    try {
-                        app(GrupoMembershipService::class)->activateGroup($this->record, $data['clientes'], $data['lider_grupal'], $data['fecha_ingreso']);
-                    } catch (DomainException $exception) {
-                        Notification::make()->danger()->title('No se puede activar el grupo')->body($exception->getMessage())->send();
-
-                        return;
-                    }
-                    Notification::make()->success()->title('Grupo activado')->send();
                 }),
             Actions\Action::make('inactivar')
                 ->label('Inactivar grupo')

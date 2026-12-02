@@ -241,27 +241,6 @@ class GrupoResource extends Resource
             ->actions([
                 Tables\Actions\EditAction::make()
                     ->icon('heroicon-o-pencil-square'),
-                Tables\Actions\Action::make('activar')
-                    ->label('Activar')
-                    ->icon('heroicon-o-check-circle')
-                    ->color('success')
-                    ->visible(fn (Grupo $record): bool => $record->estado === EstadoRegistro::Inactivo)
-                    ->requiresConfirmation()
-                    ->modalHeading('¿Activar grupo?')
-                    ->modalSubmitActionLabel('Sí, activar')
-                    ->form(fn (Grupo $record): array => self::activationForm($record))
-                    ->action(function (Grupo $record, array $data): void {
-                        Gate::authorize('update', $record);
-
-                        try {
-                            app(GrupoMembershipService::class)->activateGroup($record, $data['clientes'], $data['lider_grupal'], $data['fecha_ingreso']);
-                        } catch (DomainException $exception) {
-                            Notification::make()->danger()->title('No se puede activar el grupo')->body($exception->getMessage())->send();
-
-                            return;
-                        }
-                        Notification::make()->success()->title('Grupo activado')->send();
-                    }),
                 Tables\Actions\Action::make('inactivar')
                     ->label('Inactivar')
                     ->icon('heroicon-o-x-circle')
@@ -329,50 +308,6 @@ class GrupoResource extends Resource
                                     ? "Se inactivaron {$count} grupos.".($blocked > 0 ? " {$blocked} no se pudieron inactivar por préstamos no terminados." : '')
                                     : 'Los grupos seleccionados ya estaban inactivos o tienen préstamos no terminados.')
                                 ->send();
-                        })
-                        ->deselectRecordsAfterCompletion(),
-                    Tables\Actions\BulkAction::make('activarSeleccionados')
-                        ->label('Activar seleccionados')
-                        ->icon('heroicon-o-check-circle')
-                        ->color('success')
-                        ->requiresConfirmation()
-                        ->modalHeading('Activar Grupos Seleccionados')
-                        ->modalSubmitActionLabel('Sí, activar')
-                        ->form(function ($records): array {
-                            $groups = $records->where('estado', EstadoRegistro::Inactivo)->values();
-
-                            return [
-                                Forms\Components\Repeater::make('grupos')
-                                    ->label('Grupos a reactivar')
-                                    ->schema([
-                                        Forms\Components\Hidden::make('grupo_id')->required(),
-                                        Forms\Components\Placeholder::make('nombre')
-                                            ->label('Grupo')
-                                            ->content(fn (Forms\Get $get): string => $groups->firstWhere('id', (int) $get('grupo_id'))?->nombre ?? ''),
-                                        ...self::activationForm(fn (Forms\Get $get): ?Grupo => $groups->firstWhere('id', (int) $get('grupo_id'))),
-                                    ])
-                                    ->default($groups->map(fn (Grupo $group): array => ['grupo_id' => $group->id])->all())
-                                    ->addable(false)->deletable(false)->reorderable(false)->minItems(1),
-                            ];
-                        })
-                        ->action(function ($records, array $data): void {
-                            foreach ($records as $record) {
-                                Gate::authorize('update', $record);
-                            }
-                            $expected = $records->where('estado', EstadoRegistro::Inactivo)->modelKeys();
-                            $submitted = array_map('intval', array_column($data['grupos'], 'grupo_id'));
-                            sort($expected);
-                            sort($submitted);
-                            abort_unless($expected === $submitted, 403);
-
-                            try {
-                                app(GrupoMembershipService::class)->activateGroups(array_column($data['grupos'], null, 'grupo_id'));
-                            } catch (DomainException $exception) {
-                                Notification::make()->danger()->title('No se pudieron activar los grupos')->body($exception->getMessage())->send();
-
-                                return;
-                            }
-                            Notification::make()->success()->title('Grupos activados')->send();
                         })
                         ->deselectRecordsAfterCompletion(),
                     Tables\Actions\BulkAction::make('cambiar_asesor')
@@ -448,34 +383,6 @@ class GrupoResource extends Resource
             'index' => Pages\ListGrupos::route('/'),
             'create' => Pages\CreateGrupo::route('/create'),
             'edit' => Pages\EditGrupo::route('/{record}/edit'),
-        ];
-    }
-
-    public static function departureDateMinimum(mixed $groupId, array $clientIds): ?string
-    {
-        return GrupoCliente::query()->where('grupo_id', $groupId)->whereIn('cliente_id', $clientIds)
-            ->whereNull('fecha_salida')->max('fecha_ingreso');
-    }
-
-    public static function activationForm(Grupo|Closure $group): array
-    {
-        $options = fn (Forms\Get $get): array => self::clienteOptions(($group instanceof Closure ? $group($get) : $group)?->asesor_id);
-
-        return [
-            Forms\Components\Select::make('clientes')
-                ->label('Nuevos integrantes')->multiple()->searchable()->preload()->live()->required()->minItems(2)
-                ->options($options),
-            Forms\Components\Select::make('lider_grupal')
-                ->label('Líder grupal')->required()
-                ->options(fn (Forms\Get $get): array => array_intersect_key($options($get), array_flip((array) $get('clientes'))))
-                ->rules([
-                    fn (Forms\Get $get): Closure => function (string $attribute, $value, Closure $fail) use ($get): void {
-                        if (! in_array((string) $value, array_map('strval', (array) $get('clientes')), true)) {
-                            $fail('El líder grupal debe ser uno de los integrantes seleccionados.');
-                        }
-                    },
-                ]),
-            Forms\Components\DatePicker::make('fecha_ingreso')->label('Fecha de ingreso')->default(now())->required(),
         ];
     }
 

@@ -47,7 +47,7 @@ class ListGrupos extends ListRecords
                         ->required(),
                     DatePicker::make('fecha_salida')
                         ->label('Fecha de salida')
-                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($get('grupo_id'), (array) $get('cliente_id')))
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoCliente::fechaIngresoMaximaVigente($get('grupo_id'), (array) $get('cliente_id')))
                         ->default(now())
                         ->required(),
                 ])
@@ -102,7 +102,7 @@ class ListGrupos extends ListRecords
                         ->required(),
                     DatePicker::make('fecha_salida')
                         ->label('Fecha de transferencia')
-                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoResource::departureDateMinimum($get('grupo_origen_id'), (array) $get('cliente_id')))
+                        ->minDate(fn (\Filament\Forms\Get $get): ?string => GrupoCliente::fechaIngresoMaximaVigente($get('grupo_origen_id'), (array) $get('cliente_id')))
                         ->default(now())
                         ->required(),
                 ])

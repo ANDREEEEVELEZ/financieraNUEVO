@@ -38,121 +38,44 @@ it('updates available members when the group advisor changes interactively', fun
     expect(array_keys($page->instance()->form->getComponent('data.clientes')->getOptions()))->toBe([$secondClient->id]);
 });
 
-it('reactivates a group through fresh memberships without reopening its history', function (string $entry): void {
-    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
-    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
-    $admin = User::factory()->create();
-    $admin->assignRole('super_admin');
-    $group = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
-    $clients = Cliente::factory()->count(2)->create(['asesor_id' => $group->asesor_id]);
-    $history = GrupoCliente::factory()->create([
-        'grupo_id' => $group->id, 'cliente_id' => $clients[0]->id,
-        'fecha_ingreso' => '2026-01-01', 'fecha_salida' => '2026-02-01', 'estado' => EstadoRegistro::Inactivo,
-    ]);
-    $before = $history->fresh()->getRawOriginal();
-    $data = ['clientes' => $clients->modelKeys(), 'lider_grupal' => $clients[0]->id, 'fecha_ingreso' => '2026-03-01'];
+it('retires a group terminally and brings members back only through a new group', function (): void {
+    $advisor = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $members = Cliente::factory()->count(2)->create(['asesor_id' => $advisor->id, 'estado' => EstadoRegistro::Activo]);
+    $data = ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'asesor_desde' => '2026-02-01', 'nombre' => 'Retirado', 'fecha_registro' => '2026-02-01'];
+    $group = app(GrupoMembershipService::class)->createGroup($data, $members->modelKeys(), $members[0]->id);
 
-    if ($entry === 'edit') {
-        Livewire::actingAs($admin)->test(EditGrupo::class, ['record' => $group->getRouteKey()])
-            ->callAction('activar', $data)->assertHasNoActionErrors();
-    } elseif ($entry === 'table') {
-        Livewire::actingAs($admin)->test(ListGrupos::class)->filterTable('estado', EstadoRegistro::Inactivo->value)
-            ->callTableAction('activar', $group, $data)->assertHasNoTableActionErrors();
-    } else {
-        $restoreRepeater = \Filament\Forms\Components\Repeater::fake();
-        try {
-            Livewire::actingAs($admin)->test(ListGrupos::class)->filterTable('estado', EstadoRegistro::Inactivo->value)
-                ->callTableBulkAction('activarSeleccionados', [$group], ['grupos' => [['grupo_id' => $group->id] + $data]])
-                ->assertHasNoTableBulkActionErrors();
-        } finally {
-            $restoreRepeater();
-        }
-    }
+    expect(app(GrupoMembershipService::class)->retireGroup($group))->toBeTrue();
 
-    expect($group->fresh()->estado)->toBe(EstadoRegistro::Activo)
-        ->and($group->clientes()->count())->toBe(2)
-        ->and($group->clientes()->wherePivot('rol', GrupoCliente::ROL_LIDER)->pluck('clientes.id')->all())->toBe([$clients[0]->id])
-        ->and($group->clientes()->wherePivot('fecha_ingreso', '2026-03-01')->count())->toBe(2)
-        ->and($history->fresh()->getRawOriginal())->toBe($before)
-        ->and($group->todosLosIntegrantes()->count())->toBe(3);
-})->with(['edit', 'table', 'bulk']);
+    $rows = GrupoCliente::query()->where('grupo_id', $group->id)->get();
 
-it('rejects invalid reactivation without changing the group or memberships', function (string $invalid): void {
-    $group = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
-    $clients = Cliente::factory()->count(2)->create(['asesor_id' => $group->asesor_id]);
-    $history = GrupoCliente::factory()->create([
-        'grupo_id' => $group->id, 'cliente_id' => $clients[0]->id,
-        'fecha_ingreso' => '2026-01-01', 'fecha_salida' => '2026-02-01', 'estado' => EstadoRegistro::Inactivo,
-    ]);
-    $before = $history->fresh()->getRawOriginal();
-    $groupBefore = $group->fresh()->getRawOriginal();
-    $ids = $clients->modelKeys();
-    $leader = $clients[0]->id;
-    if ($invalid === 'minimum') {
-        $ids = [$clients[0]->id];
-    } elseif ($invalid === 'leader') {
-        $leader = Cliente::factory()->create()->id;
-    } elseif ($invalid === 'portfolio') {
-        $clients[1]->update(['asesor_id' => Asesor::factory()->create()->id]);
-    } else {
-        GrupoCliente::factory()->create(['grupo_id' => Grupo::factory()->create()->id, 'cliente_id' => $clients[1]->id]);
-    }
-    $count = GrupoCliente::count();
-
-    expect(fn () => app(GrupoMembershipService::class)->activateGroup($group, $ids, $leader, '2026-03-01'))
-        ->toThrow(DomainException::class);
-
-    expect($group->fresh()->getRawOriginal())->toBe($groupBefore)
-        ->and($history->fresh()->getRawOriginal())->toBe($before)
+    expect($group->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
         ->and($group->clientes()->count())->toBe(0)
-        ->and(GrupoCliente::count())->toBe($count);
-})->with(['minimum', 'leader', 'portfolio', 'membership']);
+        ->and($rows)->toHaveCount(2)
+        ->and($rows->every(fn (GrupoCliente $row): bool => $row->fecha_salida !== null
+            && $row->estado === EstadoRegistro::Inactivo))->toBeTrue();
 
-it('reactivates selected groups with separate member choices for each portfolio', function (): void {
-    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
-    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
-    $admin = User::factory()->create();
-    $admin->assignRole('super_admin');
-    $groups = Grupo::factory()->count(2)->create(['estado' => EstadoRegistro::Inactivo]);
-    $rows = $groups->map(function (Grupo $group): array {
-        $clients = Cliente::factory()->count(2)->create(['asesor_id' => $group->asesor_id]);
+    // CU-4: coming back requires a NEW group; the retired one stays retired.
+    $new = app(GrupoMembershipService::class)->createGroup($data + ['nombre' => 'Grupo nuevo'], $members->modelKeys(), $members[1]->id);
 
-        return ['grupo_id' => $group->id, 'clientes' => $clients->modelKeys(), 'lider_grupal' => $clients[1]->id, 'fecha_ingreso' => '2026-03-01'];
-    })->all();
-    $restoreRepeater = \Filament\Forms\Components\Repeater::fake();
-
-    try {
-        Livewire::actingAs($admin)->test(ListGrupos::class)->filterTable('estado', EstadoRegistro::Inactivo->value)
-            ->callTableBulkAction('activarSeleccionados', $groups, ['grupos' => $rows])
-            ->assertHasNoTableBulkActionErrors();
-    } finally {
-        $restoreRepeater();
-    }
-
-    foreach ($groups as $index => $group) {
-        expect($group->fresh()->estado)->toBe(EstadoRegistro::Activo)
-            ->and($group->clientes()->orderBy('clientes.id')->pluck('clientes.id')->all())->toBe($rows[$index]['clientes'])
-            ->and($group->clientes()->wherePivot('rol', GrupoCliente::ROL_LIDER)->value('clientes.id'))->toBe($rows[$index]['lider_grupal']);
-    }
+    expect($new->estado)->toBe(EstadoRegistro::Activo)
+        ->and($new->clientes()->count())->toBe(2)
+        ->and($new->clientes()->wherePivot('rol', GrupoCliente::ROL_LIDER)->pluck('clientes.id')->all())->toBe([$members[1]->id])
+        ->and($group->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($group->todosLosIntegrantes()->count())->toBe(2)
+        ->and($group->exIntegrantes()->count())->toBe(2);
 });
 
-it('rolls back a whole activation batch if a later group has an unavailable member', function (): void {
-    $groups = Grupo::factory()->count(2)->create(['estado' => EstadoRegistro::Inactivo]);
-    $activations = [];
-    foreach ($groups as $group) {
-        $clients = Cliente::factory()->count(2)->create(['asesor_id' => $group->asesor_id]);
-        $activations[$group->id] = ['clientes' => $clients->modelKeys(), 'lider_grupal' => $clients[0]->id, 'fecha_ingreso' => '2026-03-01'];
-    }
-    GrupoCliente::factory()->create([
-        'grupo_id' => Grupo::factory()->create()->id, 'cliente_id' => $activations[$groups[1]->id]['clientes'][1],
-    ]);
-    $before = GrupoCliente::query()->get()->map(fn (GrupoCliente $membership): array => $membership->getRawOriginal())->all();
+it('no longer offers group reactivation from the panel or the service', function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
+    $admin = User::factory()->create();
+    $admin->assignRole('super_admin');
+    $group = Grupo::factory()->create(['estado' => EstadoRegistro::Inactivo]);
+    $edit = Livewire::actingAs($admin)->test(EditGrupo::class, ['record' => $group->getRouteKey()]);
 
-    expect(fn () => app(GrupoMembershipService::class)->activateGroups($activations))->toThrow(DomainException::class);
-
-    expect($groups->map(fn (Grupo $group): EstadoRegistro => $group->fresh()->estado)->all())
-        ->toBe([EstadoRegistro::Inactivo, EstadoRegistro::Inactivo])
-        ->and(GrupoCliente::query()->get()->map(fn (GrupoCliente $membership): array => $membership->getRawOriginal())->all())->toBe($before);
+    expect($edit->instance()->getAction('activar'))->toBeNull()
+        ->and(method_exists(GrupoMembershipService::class, 'activateGroup'))->toBeFalse()
+        ->and(method_exists(GrupoMembershipService::class, 'activateGroups'))->toBeFalse();
 });
 
 it('validates departure chronology in each membership action form', function (string $entry): void {
