@@ -25,6 +25,8 @@ return new class extends Migration
             $table->index(['tipo', 'fecha']);
             $table->index(['referencia_tipo', 'referencia_id']);
             $table->index('estado');
+            $table->index('concepto');
+            $table->index('monto');
         });
 
         DB::statement(<<<'SQL'

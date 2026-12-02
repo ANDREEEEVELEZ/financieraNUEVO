@@ -303,19 +303,19 @@ it('prevents rewriting posted receipt and distribution amounts through Eloquent'
     expect($snapshot())->toBe($before);
 });
 
-it('allows an active advisor to collect both direct and group-fallback portfolio loans', function (string $ownership) {
+it('allows an active advisor to collect a portfolio loan they own', function () {
     $advisor = \App\Models\Asesor::factory()->create();
     $advisor->user->assignRole(Role::findOrCreate('Asesor', 'web'));
     $group = \App\Models\Grupo::factory()->create(['asesor_id' => $advisor->id]);
     $loan = Prestamo::factory()->activo()->create([
         'grupo_id' => $group->id,
-        'asesor_id' => $ownership === 'direct' ? $advisor->id : null,
+        'asesor_id' => $advisor->id,
     ]);
 
     $payment = app(PagoService::class)->registrar($loan, $advisor->user, '10.00', [paymentLine(paymentQuota($loan), '10.00')]);
 
     expect($payment->estado->value)->toBe('registrado');
-})->with(['direct', 'group']);
+});
 
 it('keeps partial late fees outstanding without altering the original fee snapshot', function () {
     $loan = Prestamo::factory()->activo()->create();

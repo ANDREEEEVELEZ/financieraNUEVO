@@ -11,22 +11,10 @@ el archivo se corrige en el mismo commit.
 
 ## 1. Estado del baseline
 
-18 tablas de dominio migradas más la vista `v_cuotas_grupales`. El objetivo son
-**19 tablas**. Delta pendiente, que se aplica editando las migraciones creadoras
-(no con `ALTER`):
-
-| Pendiente | Origen |
-|---|---|
-| Crear `tramos_credito` (n.º 7 del orden) | ADR 0004 |
-| `clientes.asesor_id` y `prestamos.asesor_id` a `NOT NULL` | ADR 0007 |
-| Agregar `creado_por_id`, `asesor_desde`, `asesor_asignado_por_id` a `clientes` y `grupos` | ADR 0007 |
-| Agregar `asesor_origen_id` a `prestamos` | ADR 0007 |
-| Agregar `periodo_tasa_interes` y `tipo_calculo_interes` a `producto_financiero` y `prestamos` | ADR 0005 |
-| `pagos.codigo_operacion`: `unique()` en lugar de `index()` | ADR 0008 |
-| `producto_financiero.estado`: default `activo`, no `vigente` | ADR 0009 |
-
-`migrate:fresh --seed` sobre `financiera_pruebas` es el criterio de cierre del
-esquema. La base local de la aplicación no se migra en esta etapa.
+19 tablas de dominio migradas más la vista `v_cuotas_grupales`, sin delta
+pendiente: las migraciones creadoras ya describen el DER de §2. `migrate:fresh
+--seed` sobre `financiera_pruebas` es el criterio de cierre del esquema. La base
+local de la aplicación no se migra en esta etapa.
 
 ## 2. DER
 
@@ -91,6 +79,7 @@ erDiagram
         string motivo_no_apto
         date castigo_hasta
         bigint elegibilidad_por_id FK
+        timestamp elegibilidad_en
         string actividad
         string estado
     }

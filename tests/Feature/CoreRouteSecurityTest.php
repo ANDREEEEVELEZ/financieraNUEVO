@@ -1,13 +1,5 @@
 <?php
 
-it('does not issue an empty contract before a contractual schedule has been defined', function () {
-    $operator = \App\Models\User::factory()->create();
-    $operator->assignRole(\Spatie\Permission\Models\Role::findOrCreate('Jefe de operaciones', 'web'));
-    $loan = \App\Models\Prestamo::factory()->aprobado()->create();
-
-    $this->actingAs($operator)->get(route('contratos.prestamos.imprimir', ['prestamo' => $loan]))->assertUnprocessable();
-});
-
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\CuotaIndividual;
@@ -21,6 +13,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
+
+it('does not issue an empty contract before a contractual schedule has been defined', function (): void {
+    $operator = User::factory()->create();
+    $operator->assignRole(Role::findOrCreate('Jefe de operaciones', 'web'));
+    $loan = Prestamo::factory()->aprobado()->create();
+
+    $this->actingAs($operator)->get(route('contratos.prestamos.imprimir', ['prestamo' => $loan]))->assertUnprocessable();
+});
 
 beforeEach(function (): void {
     foreach (['super_admin', 'Asesor', 'Jefe de operaciones', 'Jefe de creditos'] as $role) {
@@ -61,7 +61,8 @@ beforeEach(function (): void {
             'integrantes_max' => 10,
             'max_prestamos_activos_por_cliente' => 1,
             'vigencia_desde' => now()->toDateString(),
-            'estado' => 'vigente',
+            'periodo_tasa_interes' => 'semanal',
+            'estado' => 'activo',
         ]);
 
         $prestamo = Prestamo::factory()->create([

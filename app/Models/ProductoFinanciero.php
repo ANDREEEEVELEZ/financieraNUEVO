@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\EstadoRegistro;
+
 class ProductoFinanciero extends DomainModel
 {
     protected $table = 'producto_financiero';
@@ -13,6 +15,8 @@ class ProductoFinanciero extends DomainModel
         'tasa_interes',
         'tasa_mora',
         'frecuencia_pago',
+        'periodo_tasa_interes',
+        'tipo_calculo_interes',
         'plazo_min_cuotas',
         'plazo_max_cuotas',
         'monto_min',
@@ -41,6 +45,7 @@ class ProductoFinanciero extends DomainModel
             'dias_recuperacion' => 'integer',
             'vigencia_desde' => 'date',
             'vigencia_hasta' => 'date',
+            'estado' => EstadoRegistro::class,
         ];
     }
 }

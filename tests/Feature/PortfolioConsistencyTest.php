@@ -110,26 +110,19 @@ it('keeps direct portfolio ownership when the group was reassigned', function ()
         ->and(Gate::forUser($ajena['user'])->allows('view', $prestamo))->toBeFalse();
 });
 
-it('falls back to group ownership only when the loan has no direct advisor', function (): void {
+it('does not inherit group ownership when the loan has another advisor', function (): void {
     $propia = ($this->crearCartera)('Respaldo');
     $ajena = ($this->crearCartera)('RespaldoAjeno');
 
-    $respaldo = Prestamo::factory()->aprobado()->create([
+    $prestamo = Prestamo::factory()->aprobado()->create([
         'grupo_id' => $propia['grupo']->id,
-        'asesor_id' => null,
+        'asesor_id' => $ajena['asesor']->id,
     ]);
 
-    $ajeno = Prestamo::factory()->aprobado()->create([
-        'grupo_id' => $ajena['grupo']->id,
-        'asesor_id' => null,
-    ]);
-
-    expect(Prestamo::query()->visiblePorUsuario($propia['user'])->whereKey($respaldo->id)->exists())->toBeTrue()
-        ->and(Prestamo::query()->visiblePorUsuario($ajena['user'])->whereKey($respaldo->id)->exists())->toBeFalse()
-        ->and(Prestamo::query()->visiblePorUsuario($propia['user'])->whereKey($ajeno->id)->exists())->toBeFalse()
-        ->and(Prestamo::query()->visiblePorUsuario($ajena['user'])->whereKey($ajeno->id)->exists())->toBeTrue()
-        ->and(Gate::forUser($propia['user'])->allows('view', $respaldo))->toBeTrue()
-        ->and(Gate::forUser($propia['user'])->allows('view', $ajeno))->toBeFalse();
+    expect(Prestamo::query()->visiblePorUsuario($propia['user'])->whereKey($prestamo->id)->exists())->toBeFalse()
+        ->and(Prestamo::query()->visiblePorUsuario($ajena['user'])->whereKey($prestamo->id)->exists())->toBeTrue()
+        ->and(Gate::forUser($propia['user'])->allows('view', $prestamo))->toBeFalse()
+        ->and(Gate::forUser($ajena['user'])->allows('view', $prestamo))->toBeTrue();
 });
 
 it('fails closed for unknown roles and advisors without an active profile', function (): void {

@@ -6,6 +6,7 @@ use App\Enums\EstadoRegistro;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
+use App\Models\User;
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -105,31 +106,36 @@ class GrupoMembershipService
         });
     }
 
-    public function updateGroup(Grupo $grupo, array $data): Grupo
+    public function updateGroup(Grupo $grupo, array $data, ?User $actor = null): Grupo
     {
-        return DB::transaction(function () use ($grupo, $data): Grupo {
+        return DB::transaction(function () use ($grupo, $data, $actor): Grupo {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $advisorId = $data['asesor_id'] ?? $grupo->asesor_id;
             unset($data['asesor_id']);
             $grupo->update($data);
 
             if ($advisorId !== null && (int) $advisorId !== $grupo->asesor_id) {
-                $this->changeAdvisor($grupo, (int) $advisorId);
+                $this->changeAdvisor($grupo, (int) $advisorId, $actor);
             }
 
             return $grupo->refresh();
         });
     }
 
-    public function changeAdvisor(Grupo $grupo, int $asesorId): void
+    public function changeAdvisor(Grupo $grupo, int $asesorId, ?User $actor = null): void
     {
-        DB::transaction(function () use ($grupo, $asesorId): void {
+        DB::transaction(function () use ($grupo, $asesorId, $actor): void {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $members = $this->lockCurrentClients($grupo);
-            $grupo->update(['asesor_id' => $asesorId]);
+            $assignment = [
+                'asesor_id' => $asesorId,
+                'asesor_desde' => now()->toDateString(),
+                'asesor_asignado_por_id' => $actor?->id,
+            ];
+            $grupo->update($assignment);
 
-            $members->each(function (Cliente $cliente) use ($asesorId): void {
-                $cliente->update(['asesor_id' => $asesorId]);
+            $members->each(function (Cliente $cliente) use ($assignment): void {
+                $cliente->update($assignment);
             });
         });
     }

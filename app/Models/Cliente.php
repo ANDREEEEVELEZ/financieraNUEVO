@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Elegibilidad;
 use App\Enums\EstadoRegistro;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,8 +15,16 @@ class Cliente extends DomainModel
     protected $fillable = [
         'persona_id',
         'asesor_id',
+        'creado_por_id',
+        'asesor_desde',
+        'asesor_asignado_por_id',
         'infocorp',
         'ciclo',
+        'elegibilidad',
+        'motivo_no_apto',
+        'castigo_hasta',
+        'elegibilidad_por_id',
+        'elegibilidad_en',
         'condicion_vivienda',
         'actividad',
         'condicion_personal',
@@ -27,6 +36,14 @@ class Cliente extends DomainModel
         return [
             'persona_id' => 'integer',
             'asesor_id' => 'integer',
+            'creado_por_id' => 'integer',
+            'asesor_desde' => 'date',
+            'asesor_asignado_por_id' => 'integer',
+            'ciclo' => 'integer',
+            'elegibilidad' => Elegibilidad::class,
+            'castigo_hasta' => 'date',
+            'elegibilidad_por_id' => 'integer',
+            'elegibilidad_en' => 'datetime',
             'estado' => EstadoRegistro::class,
         ];
     }
@@ -39,6 +56,16 @@ class Cliente extends DomainModel
     public function asesor(): BelongsTo
     {
         return $this->belongsTo(Asesor::class, 'asesor_id');
+    }
+
+    public function creadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'creado_por_id');
+    }
+
+    public function asesorAsignadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'asesor_asignado_por_id');
     }
 
     /**
@@ -80,6 +107,10 @@ class Cliente extends DomainModel
      */
     public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
     {
+        if (! $user->hasActiveAccess()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         if ($user->hasRole('Asesor')) {
             $asesorId = Asesor::query()->where('user_id', $user->id)->value('id');
 

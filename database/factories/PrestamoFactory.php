@@ -4,7 +4,6 @@ namespace Database\Factories;
 
 use App\Models\Cliente;
 use App\Models\Grupo;
-use App\Models\Persona;
 use App\Models\Prestamo;
 use App\Models\ProductoFinanciero;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -20,9 +19,12 @@ class PrestamoFactory extends Factory
     {
         return [
             'producto_financiero_id' => ProductoFinanciero::factory(),
-            'grupo_id' => fn () => self::grupoGrupal()->id,
+            'grupo_id' => fn () => Grupo::factory()->create(['nombre' => 'Grupo de prueba', 'calificacion' => null])->id,
             'cliente_id' => null,
-            'asesor_id' => null,
+            'asesor_id' => fn (array $attributes) => $attributes['grupo_id'] !== null
+                ? (int) Grupo::query()->findOrFail($attributes['grupo_id'])->asesor_id
+                : (int) Cliente::query()->findOrFail($attributes['cliente_id'])->asesor_id,
+            'asesor_origen_id' => fn (array $attributes) => $attributes['asesor_id'],
             'tipo' => 'grupal',
             'monto_solicitado' => '1000.00',
             'monto_aprobado' => null,
@@ -30,6 +32,8 @@ class PrestamoFactory extends Factory
             'tasa_interes' => '5.000',
             'tasa_mora' => '1.500',
             'frecuencia_pago' => 'semanal',
+            'periodo_tasa_interes' => 'semanal',
+            'tipo_calculo_interes' => 'flat',
             'numero_cuotas' => 8,
             'fecha_solicitud' => now()->toDateString(),
             'fecha_aprobacion' => null,
@@ -67,33 +71,8 @@ class PrestamoFactory extends Factory
         return $this->state([
             'tipo' => 'individual',
             'grupo_id' => null,
-            'cliente_id' => fn () => self::clienteIndividual()->id,
+            'cliente_id' => fn () => Cliente::factory()->create()->id,
             'producto_financiero_id' => ProductoFinanciero::factory()->individual(),
-        ]);
-    }
-
-    private static function grupoGrupal(): Grupo
-    {
-        return Grupo::query()->create([
-            'asesor_id' => null,
-            'nombre' => 'Grupo de prueba',
-            'fecha_registro' => now()->toDateString(),
-            'calificacion' => null,
-            'estado' => 'activo',
-        ]);
-    }
-
-    private static function clienteIndividual(): Cliente
-    {
-        return Cliente::query()->create([
-            'persona_id' => Persona::factory()->create()->id,
-            'asesor_id' => null,
-            'infocorp' => null,
-            'ciclo' => null,
-            'condicion_vivienda' => null,
-            'actividad' => null,
-            'condicion_personal' => null,
-            'estado' => 'activo',
         ]);
     }
 }

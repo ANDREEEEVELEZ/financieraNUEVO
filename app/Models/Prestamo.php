@@ -17,6 +17,7 @@ class Prestamo extends DomainModel
         'grupo_id',
         'cliente_id',
         'asesor_id',
+        'asesor_origen_id',
         'tipo',
         'monto_solicitado',
         'monto_aprobado',
@@ -24,6 +25,8 @@ class Prestamo extends DomainModel
         'tasa_interes',
         'tasa_mora',
         'frecuencia_pago',
+        'periodo_tasa_interes',
+        'tipo_calculo_interes',
         'numero_cuotas',
         'fecha_solicitud',
         'fecha_aprobacion',
@@ -41,6 +44,7 @@ class Prestamo extends DomainModel
             'grupo_id' => 'integer',
             'cliente_id' => 'integer',
             'asesor_id' => 'integer',
+            'asesor_origen_id' => 'integer',
             'prestamo_origen_id' => 'integer',
             'monto_solicitado' => 'decimal:2',
             'monto_aprobado' => 'decimal:2',
@@ -69,6 +73,11 @@ class Prestamo extends DomainModel
     public function asesor(): BelongsTo
     {
         return $this->belongsTo(Asesor::class, 'asesor_id');
+    }
+
+    public function asesorOrigen(): BelongsTo
+    {
+        return $this->belongsTo(Asesor::class, 'asesor_origen_id');
     }
 
     public function productoFinanciero(): BelongsTo
@@ -109,10 +118,8 @@ class Prestamo extends DomainModel
     /**
      * Portfolio scope shared by resources, policies, reports and services.
      *
-     * A direct advisor assignment always wins, even after the group was
-     * reassigned. Group ownership is only a fallback for loans without a
-     * direct advisor. Inactive accounts or profiles and unknown roles fail
-     * closed.
+     * The loan always has an advisor: ownership never falls back to the group.
+     * Inactive accounts or profiles and unknown roles fail closed.
      */
     public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
     {
@@ -128,15 +135,7 @@ class Prestamo extends DomainModel
             return $query->whereRaw('1 = 0');
         }
 
-        $asesorId = (int) $user->asesor->id;
-
-        return $query->where(function (Builder $owner) use ($asesorId): void {
-            $owner->where('prestamos.asesor_id', $asesorId)
-                ->orWhere(function (Builder $fallback) use ($asesorId): void {
-                    $fallback->whereNull('prestamos.asesor_id')
-                        ->whereHas('grupo', fn (Builder $grupo): Builder => $grupo->where('grupos.asesor_id', $asesorId));
-                });
-        });
+        return $query->where('prestamos.asesor_id', (int) $user->asesor->id);
     }
 
     protected function retire(): void

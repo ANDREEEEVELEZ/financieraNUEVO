@@ -24,6 +24,8 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index('estado');
+            $table->index('nombre');
+            $table->index('apellidos');
         });
     }
 

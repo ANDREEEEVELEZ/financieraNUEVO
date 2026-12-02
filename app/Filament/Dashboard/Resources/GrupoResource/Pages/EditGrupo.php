@@ -36,7 +36,7 @@ class EditGrupo extends EditRecord
 
     protected function handleRecordUpdate(\Illuminate\Database\Eloquent\Model $record, array $data): \Illuminate\Database\Eloquent\Model
     {
-        return app(GrupoMembershipService::class)->updateGroup($record, $data);
+        return app(GrupoMembershipService::class)->updateGroup($record, $data, Filament::auth()->user());
     }
 
     protected function getHeaderActions(): array
@@ -273,7 +273,7 @@ class EditGrupo extends EditRecord
             ->with('persona')
             ->get()
             ->mapWithKeys(function (Cliente $cliente): array {
-                $isLeader = in_array($cliente->pivot->rol, [GrupoCliente::ROL_LIDER, 'Líder Grupal'], true);
+                $isLeader = $cliente->pivot->rol === GrupoCliente::ROL_LIDER;
 
                 return [
                     $cliente->id => GrupoResource::clienteLabel($cliente).($isLeader ? ' (LÍDER)' : ''),

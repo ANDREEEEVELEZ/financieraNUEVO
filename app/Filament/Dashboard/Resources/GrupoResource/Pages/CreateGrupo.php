@@ -16,6 +16,7 @@ class CreateGrupo extends CreateRecord
     protected function mutateFormDataBeforeCreate(array $data): array
     {
         $user = Filament::auth()->user();
+        abort_if($user === null, 403);
 
         if ($user?->hasRole('Asesor')) {
             $asesorId = $user->asesor?->id;
@@ -31,6 +32,8 @@ class CreateGrupo extends CreateRecord
 
         $data['estado'] = $data['estado'] ?? EstadoRegistro::Activo;
         $data['fecha_registro'] = $data['fecha_registro'] ?? now()->toDateString();
+        $data['creado_por_id'] = $user->id;
+        $data['asesor_desde'] = now()->toDateString();
 
         return $data;
     }

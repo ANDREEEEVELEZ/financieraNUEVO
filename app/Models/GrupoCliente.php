@@ -45,7 +45,7 @@ class GrupoCliente extends DomainModel
 
     public function isLeader(): bool
     {
-        return in_array(mb_strtolower((string) $this->rol), [self::ROL_LIDER, 'líder grupal'], true);
+        return (string) $this->rol === self::ROL_LIDER;
     }
 
     public function isActive(): bool

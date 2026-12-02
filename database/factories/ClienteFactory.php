@@ -2,9 +2,11 @@
 
 namespace Database\Factories;
 
+use App\Enums\Elegibilidad;
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
 use App\Models\Persona;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -17,8 +19,16 @@ class ClienteFactory extends Factory
         return [
             'persona_id' => Persona::factory(),
             'asesor_id' => Asesor::factory(),
+            'creado_por_id' => User::factory(),
+            'asesor_desde' => now()->toDateString(),
+            'asesor_asignado_por_id' => null,
             'infocorp' => $this->faker->randomElement(['normal', 'regular', 'dudoso']),
-            'ciclo' => (string) $this->faker->numberBetween(1, 5),
+            'ciclo' => $this->faker->numberBetween(1, 5),
+            'elegibilidad' => Elegibilidad::Apto->value,
+            'motivo_no_apto' => null,
+            'castigo_hasta' => null,
+            'elegibilidad_por_id' => null,
+            'elegibilidad_en' => null,
             'condicion_vivienda' => $this->faker->randomElement(['propia', 'alquilada', 'familiar']),
             'actividad' => $this->faker->word(),
             'condicion_personal' => $this->faker->randomElement(['PEP', 'Capacitado', 'Iletrado']),

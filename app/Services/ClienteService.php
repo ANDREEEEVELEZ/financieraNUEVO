@@ -25,6 +25,8 @@ class ClienteService
             unset($data['persona']);
             $data['persona_id'] = $person->id;
             $data['estado'] = EstadoRegistro::Activo;
+            $data['creado_por_id'] = $user->id;
+            $data['asesor_desde'] = now()->toDateString();
 
             return Cliente::create($data);
         });
@@ -40,9 +42,14 @@ class ClienteService
             }
 
             if (array_key_exists('asesor_id', $data)
-                && ($data['asesor_id'] === null ? null : (int) $data['asesor_id']) !== $client->asesor_id
+                && (int) $data['asesor_id'] !== $client->asesor_id
                 && GrupoCliente::query()->where('cliente_id', $client->id)->whereNull('fecha_salida')->lockForUpdate()->first() !== null) {
                 throw new DomainException('No se puede reasignar individualmente a un cliente con membresía vigente. Gestione la cartera desde el grupo.');
+            }
+
+            if (array_key_exists('asesor_id', $data) && (int) $data['asesor_id'] !== $client->asesor_id) {
+                $data['asesor_desde'] = now()->toDateString();
+                $data['asesor_asignado_por_id'] = $user->id;
             }
 
             $personData = $data['persona'] ?? [];

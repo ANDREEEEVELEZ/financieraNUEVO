@@ -337,7 +337,7 @@ it('rolls back group creation and the first membership when a later member confl
     $rows = GrupoCliente::count();
 
     expect(fn () => app(GrupoMembershipService::class)->createGroup(
-        ['asesor_id' => $advisor->id, 'nombre' => 'Rollback', 'fecha_registro' => '2026-02-01', 'estado' => EstadoRegistro::Activo],
+        ['asesor_id' => $advisor->id, 'creado_por_id' => $advisor->user_id, 'asesor_desde' => '2026-02-01', 'nombre' => 'Rollback', 'fecha_registro' => '2026-02-01', 'estado' => EstadoRegistro::Activo],
         [$fresh->id, $taken->id],
         $fresh->id,
     ))->toThrow(DomainException::class);

@@ -17,6 +17,8 @@ return new class extends Migration
             $table->decimal('tasa_interes', 6, 3);
             $table->decimal('tasa_mora', 6, 3);
             $table->string('frecuencia_pago', 20);
+            $table->string('periodo_tasa_interes', 20);
+            $table->string('tipo_calculo_interes', 20)->default('flat');
             $table->unsignedSmallInteger('plazo_min_cuotas');
             $table->unsignedSmallInteger('plazo_max_cuotas');
             $table->decimal('monto_min', 12, 2);
@@ -27,7 +29,7 @@ return new class extends Migration
             $table->unsignedSmallInteger('dias_recuperacion')->nullable();
             $table->date('vigencia_desde');
             $table->date('vigencia_hasta')->nullable();
-            $table->string('estado', 20)->default('vigente');
+            $table->string('estado', 20)->default('activo');
             $table->timestamps();
 
             $table->index(['tipo', 'estado']);
@@ -46,6 +48,12 @@ return new class extends Migration
                     check (monto_min > 0 and monto_max >= monto_min),
                 add constraint chk_producto_vigencia
                     check (vigencia_hasta is null or vigencia_hasta >= vigencia_desde),
+                add constraint chk_producto_periodo
+                    check (periodo_tasa_interes in ('diario', 'semanal', 'quincenal', 'mensual', 'anual')),
+                add constraint chk_producto_calculo
+                    check (tipo_calculo_interes in ('flat')),
+                add constraint chk_producto_estado
+                    check (estado in ('activo', 'inactivo')),
                 add constraint chk_producto_integrantes
                     check (
                         (tipo = 'individual' and integrantes_min is null and integrantes_max is null)

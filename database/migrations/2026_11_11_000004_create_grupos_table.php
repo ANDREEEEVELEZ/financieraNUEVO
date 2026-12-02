@@ -10,7 +10,10 @@ return new class extends Migration
     {
         Schema::create('grupos', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('asesor_id')->nullable()->constrained('asesores')->restrictOnDelete();
+            $table->foreignId('asesor_id')->constrained('asesores')->restrictOnDelete();
+            $table->foreignId('creado_por_id')->constrained('users')->restrictOnDelete();
+            $table->date('asesor_desde');
+            $table->foreignId('asesor_asignado_por_id')->nullable()->constrained('users')->restrictOnDelete();
             $table->string('nombre', 100);
             $table->date('fecha_registro');
             $table->string('calificacion', 50)->nullable();
@@ -18,6 +21,8 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index('estado');
+            $table->index('nombre');
+            $table->index('fecha_registro');
         });
     }
 

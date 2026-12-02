@@ -140,22 +140,23 @@ it('limita la lista y el detalle a la cartera del asesor y falla cerrado sin per
         ->assertForbidden();
 });
 
-it('aplica el respaldo del grupo cuando el prestamo no tiene asesor directo', function (): void {
-    $cartera = ($this->crearCartera)('Respaldo');
+it('no hereda la cartera del grupo cuando el prestamo tiene otro asesor', function (): void {
+    $propia = ($this->crearCartera)('Propia');
+    $ajena = ($this->crearCartera)('Ajena');
 
     $prestamo = Prestamo::factory()->aprobado()->create([
-        'grupo_id' => $cartera['grupo']->id,
-        'asesor_id' => null,
+        'grupo_id' => $propia['grupo']->id,
+        'asesor_id' => $ajena['asesor']->id,
     ]);
 
-    $this->actingAs($cartera['user'])
+    $this->actingAs($propia['user'])
         ->get(route('filament.dashboard.resources.prestamos.index'))
         ->assertOk()
-        ->assertSeeText('Grupo Respaldo');
+        ->assertDontSeeText('Grupo Propia');
 
-    $this->actingAs($cartera['user'])
+    $this->actingAs($propia['user'])
         ->get(route('filament.dashboard.resources.prestamos.view', $prestamo))
-        ->assertOk();
+        ->assertNotFound();
 });
 
 it('registra un pago desde la pagina Filament solo a traves de PagoService', function (): void {

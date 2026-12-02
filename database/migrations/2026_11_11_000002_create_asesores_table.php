@@ -18,6 +18,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index('estado');
+            $table->index('fecha_ingreso');
         });
     }
 

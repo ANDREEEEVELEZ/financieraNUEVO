@@ -23,6 +23,9 @@ class Grupo extends DomainModel
 
     protected $fillable = [
         'asesor_id',
+        'creado_por_id',
+        'asesor_desde',
+        'asesor_asignado_por_id',
         'nombre',
         'fecha_registro',
         'calificacion',
@@ -33,6 +36,9 @@ class Grupo extends DomainModel
     {
         return [
             'asesor_id' => 'integer',
+            'creado_por_id' => 'integer',
+            'asesor_desde' => 'date',
+            'asesor_asignado_por_id' => 'integer',
             'fecha_registro' => 'date',
             'estado' => EstadoRegistro::class,
         ];
@@ -78,6 +84,16 @@ class Grupo extends DomainModel
     public function asesor(): BelongsTo
     {
         return $this->belongsTo(Asesor::class, 'asesor_id');
+    }
+
+    public function creadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'creado_por_id');
+    }
+
+    public function asesorAsignadoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'asesor_asignado_por_id');
     }
 
     /**
@@ -130,6 +146,10 @@ class Grupo extends DomainModel
      */
     public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
     {
+        if (! $user->hasActiveAccess()) {
+            return $query->whereRaw('1 = 0');
+        }
+
         if ($user->hasRole('Asesor')) {
             $asesorId = Asesor::query()->where('user_id', $user->id)->value('id');
 

@@ -21,6 +21,8 @@ class ProductoFinancieroFactory extends Factory
             'tasa_interes' => '5.000',
             'tasa_mora' => '1.500',
             'frecuencia_pago' => 'semanal',
+            'periodo_tasa_interes' => 'semanal',
+            'tipo_calculo_interes' => 'flat',
             'plazo_min_cuotas' => 4,
             'plazo_max_cuotas' => 16,
             'monto_min' => '100.00',
@@ -31,7 +33,7 @@ class ProductoFinancieroFactory extends Factory
             'dias_recuperacion' => null,
             'vigencia_desde' => now()->toDateString(),
             'vigencia_hasta' => now()->addYear()->toDateString(),
-            'estado' => 'vigente',
+            'estado' => 'activo',
         ];
     }
 

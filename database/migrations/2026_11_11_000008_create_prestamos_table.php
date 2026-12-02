@@ -14,7 +14,8 @@ return new class extends Migration
             $table->foreignId('producto_financiero_id');
             $table->foreignId('grupo_id')->nullable()->constrained('grupos')->restrictOnDelete();
             $table->foreignId('cliente_id')->nullable()->constrained('clientes')->restrictOnDelete();
-            $table->foreignId('asesor_id')->nullable()->constrained('asesores')->restrictOnDelete();
+            $table->foreignId('asesor_id')->constrained('asesores')->restrictOnDelete();
+            $table->foreignId('asesor_origen_id')->constrained('asesores')->restrictOnDelete();
             $table->string('tipo', 20)->collation('utf8mb4_bin');
             $table->decimal('monto_solicitado', 12, 2);
             $table->decimal('monto_aprobado', 12, 2)->nullable();
@@ -22,6 +23,8 @@ return new class extends Migration
             $table->decimal('tasa_interes', 6, 3);
             $table->decimal('tasa_mora', 6, 3);
             $table->string('frecuencia_pago', 20);
+            $table->string('periodo_tasa_interes', 20);
+            $table->string('tipo_calculo_interes', 20)->default('flat');
             $table->unsignedSmallInteger('numero_cuotas');
             $table->date('fecha_solicitud');
             $table->date('fecha_aprobacion')->nullable();
@@ -37,6 +40,9 @@ return new class extends Migration
             $table->index('estado');
             $table->index(['tipo', 'estado']);
             $table->index('fecha_solicitud');
+            $table->index('monto_solicitado');
+            $table->index('monto_aprobado');
+            $table->index('monto_final');
         });
 
         DB::statement(<<<'SQL'
@@ -64,7 +70,11 @@ return new class extends Migration
                 add constraint chk_prestamos_cuotas
                     check (numero_cuotas >= 1),
                 add constraint chk_prestamos_tasas
-                    check (tasa_interes >= 0 and tasa_mora >= 0)
+                    check (tasa_interes >= 0 and tasa_mora >= 0),
+                add constraint chk_prestamos_periodo
+                    check (periodo_tasa_interes in ('diario', 'semanal', 'quincenal', 'mensual', 'anual')),
+                add constraint chk_prestamos_calculo
+                    check (tipo_calculo_interes in ('flat'))
             SQL);
     }
 

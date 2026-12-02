@@ -20,8 +20,9 @@ return new class extends Migration
             $table->string('estado', 20)->collation('utf8mb4_bin')->default('registrado');
             $table->timestamps();
 
-            $table->index('codigo_operacion');
+            $table->unique('codigo_operacion');
             $table->index('fecha_pago');
+            $table->index('monto');
             $table->index('estado');
         });
 

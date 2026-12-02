@@ -190,7 +190,7 @@ class GrupoResource extends Resource
                 ->label('Líder Grupal')
                 ->getStateUsing(function (Grupo $record): string {
                     $lider = $record->clientes()
-                        ->wherePivotIn('rol', [GrupoCliente::ROL_LIDER, 'Líder Grupal'])
+                        ->wherePivot('rol', GrupoCliente::ROL_LIDER)
                         ->with('persona')
                         ->first();
 

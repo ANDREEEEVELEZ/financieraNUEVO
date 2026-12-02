@@ -58,7 +58,8 @@ beforeEach(function (): void {
         'integrantes_max' => 10,
         'max_prestamos_activos_por_cliente' => 1,
         'vigencia_desde' => now()->toDateString(),
-        'estado' => 'vigente',
+        'periodo_tasa_interes' => 'semanal',
+        'estado' => 'activo',
     ]);
 
     $this->prestamo = Prestamo::factory()->create([

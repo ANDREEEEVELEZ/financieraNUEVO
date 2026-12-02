@@ -67,7 +67,8 @@ beforeEach(function (): void {
         'integrantes_max' => 6,
         'max_prestamos_activos_por_cliente' => 1,
         'vigencia_desde' => '2026-01-01',
-        'estado' => 'vigente',
+        'periodo_tasa_interes' => 'mensual',
+        'estado' => 'activo',
         'created_at' => now(),
         'updated_at' => now(),
     ]);
