@@ -37,8 +37,8 @@ Decisiones:
 
 Estado:
   rama: feat/asesores-cartera desde 45ac759
-  código: T1 y T2 entregados; scope, relación y servicio de lectura
-  siguiente: T3 — pantalla de asesores sobre la consulta
+  código: T1–T4 entregados; servicio, pantalla, policy y tests
+  siguiente: T5 — cierre (suite completa, tablero y commit)
 
 Handoff:
   (sin sesiones previas en el flujo nuevo)
@@ -92,3 +92,10 @@ quién ve qué en la cartera.
   T2 entrega `Asesor::scopeVisiblePorUsuario()` y `AsesorCarteraQuery` con
   agregados por subconsulta. La suite del servicio cubre fail-closed, alcance
   por rol, integrantes vigentes y número de consultas constante.
+
+- L4 — 2026-12-01: T3 adapta `AsesorResource` a la consulta de cartera; la
+  tabla muestra código, nombre, grupos e integrantes vigentes, y deja DNI,
+  celular y correo sólo en la ficha. T4 cubre alcance por rol en la tabla,
+  ausencia de datos personales, 404 por URL ajena y 403 en la ficha propia.
+  Dos tests de `CarPersonalResourcesTest` afirmaban el contrato anterior
+  (catálogo negado al asesor y DNI en el listado) y se reescribieron.

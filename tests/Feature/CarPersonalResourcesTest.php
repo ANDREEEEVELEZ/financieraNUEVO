@@ -116,12 +116,16 @@ it('registra un asesor con su persona y su usuario desde el formulario', functio
         ->and($user->hasRole('Asesor'))->toBeTrue();
 });
 
-it('niega el catálogo de asesores a un asesor autenticado', function (): void {
-    $cartera = ($this->createPortfolio)('11111111', '21111111', 'A');
+it('muestra al asesor sólo su fila en el catálogo de asesores', function (): void {
+    $propia = ($this->createPortfolio)('11111111', '21111111', 'Propia');
+    $ajena = ($this->createPortfolio)('12222222', '22222222', 'Ajena');
 
-    $this->actingAs($cartera['user'])
+    $this->actingAs($propia['user'])
         ->get(route('filament.dashboard.resources.asesors.index'))
-        ->assertForbidden();
+        ->assertOk()
+        ->assertSeeText('AsesorPropia')
+        ->assertDontSeeText('AsesorAjena')
+        ->assertDontSeeText('11111111');
 });
 
 it('lista solo la cartera del asesor autenticado', function (): void {
@@ -281,7 +285,8 @@ it('permite al super administrador listar asesores y abrir su edición', functio
     $this->actingAs($admin)
         ->get(route('filament.dashboard.resources.asesors.index'))
         ->assertOk()
-        ->assertSeeText('11111111');
+        ->assertSeeText('AsesorA')
+        ->assertDontSeeText('11111111');
 
     $this->actingAs($admin)
         ->get(route('filament.dashboard.resources.asesors.edit', $cartera['asesor']))

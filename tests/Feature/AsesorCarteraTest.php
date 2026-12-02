@@ -2,18 +2,24 @@
 
 use App\Aplicacion\Cartera\AsesorCarteraQuery;
 use App\Enums\EstadoRegistro;
+use App\Filament\Dashboard\Resources\AsesorResource;
+use App\Filament\Dashboard\Resources\AsesorResource\Pages\ListAsesors;
 use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
 use App\Models\User;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+
     foreach (['super_admin', 'Asesor', 'Jefe de operaciones', 'Jefe de creditos'] as $role) {
         Role::firstOrCreate(['name' => $role, 'guard_name' => 'web']);
     }
@@ -114,4 +120,55 @@ it('does not grow the query count with the number of advisors', function (): voi
 
     expect($twoAdvisors)->toBe(1)
         ->and($eightAdvisors)->toBe($twoAdvisors);
+});
+
+it('lists only the advisor own row on the panel', function (): void {
+    ['user' => $ownUser, 'asesor' => $ownAsesor] = ($this->crearAsesor)('A');
+    ['asesor' => $other] = ($this->crearAsesor)('B');
+
+    Livewire::actingAs($ownUser)->test(ListAsesors::class)
+        ->assertCanSeeTableRecords([$ownAsesor])
+        ->assertCanNotSeeTableRecords([$other]);
+});
+
+it('lets a credit supervisor list every advisor on the panel', function (): void {
+    ['asesor' => $first] = ($this->crearAsesor)('A');
+    ['asesor' => $second] = ($this->crearAsesor)('B');
+    $supervisor = ($this->crearJefatura)('Jefe de creditos');
+
+    Livewire::actingAs($supervisor)->test(ListAsesors::class)
+        ->assertCanSeeTableRecords([$first, $second]);
+});
+
+it('does not expose personal data in the advisor listing', function (): void {
+    ['asesor' => $asesor] = ($this->crearAsesor)('A');
+    $supervisor = ($this->crearJefatura)('Jefe de creditos');
+
+    $page = Livewire::actingAs($supervisor)->test(ListAsesors::class);
+
+    $columns = collect($page->instance()->getTable()->getColumns())
+        ->map(fn ($column): string => $column->getName());
+
+    expect($columns)->not->toContain('persona.dni')
+        ->not->toContain('persona.celular')
+        ->not->toContain('persona.correo')
+        ->and($page->html())->not->toContain($asesor->persona->dni)
+        ->not->toContain($asesor->persona->correo);
+});
+
+it('answers not found when an advisor opens another advisor record by URL', function (): void {
+    ['user' => $ownUser] = ($this->crearAsesor)('A');
+    ['asesor' => $other] = ($this->crearAsesor)('B');
+
+    $this->actingAs($ownUser)
+        ->get(AsesorResource::getUrl('edit', ['record' => $other]))
+        ->assertNotFound();
+});
+
+it('keeps the advisor record closed to its own advisor', function (): void {
+    ['user' => $ownUser, 'asesor' => $ownAsesor] = ($this->crearAsesor)('A');
+
+    $this->actingAs($ownUser)
+        ->get(AsesorResource::getUrl('edit', ['record' => $ownAsesor]))
+        ->assertForbidden();
 });

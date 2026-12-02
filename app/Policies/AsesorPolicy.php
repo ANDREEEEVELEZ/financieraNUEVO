@@ -19,7 +19,7 @@ class AsesorPolicy
 
     public function viewAny(User $user): bool
     {
-        return $user->active && $user->hasAnyRole(self::ADMIN_ROLES);
+        return $user->active && $user->hasAnyRole([...self::ADMIN_ROLES, 'Asesor']);
     }
 
     public function view(User $user, Asesor $asesor): bool

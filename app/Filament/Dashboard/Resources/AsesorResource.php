@@ -2,6 +2,7 @@
 
 namespace App\Filament\Dashboard\Resources;
 
+use App\Aplicacion\Cartera\AsesorCarteraQuery;
 use App\Enums\EstadoRegistro;
 use App\Filament\Dashboard\Resources\AsesorResource\Pages;
 use App\Models\Asesor;
@@ -9,12 +10,14 @@ use App\Models\Persona;
 use App\Models\User;
 use App\Services\AsesorService;
 use DomainException;
+use Filament\Facades\Filament;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 
 class AsesorResource extends Resource
@@ -31,6 +34,21 @@ class AsesorResource extends Resource
     public static function getPluralModelLabel(): string
     {
         return 'Asesores';
+    }
+
+    /**
+     * The list and every record route share the row-level scope: an advisor
+     * resolves only their own row, so another record answers 404.
+     */
+    public static function getEloquentQuery(): Builder
+    {
+        $user = Filament::auth()->user();
+
+        if (! $user instanceof User) {
+            return parent::getEloquentQuery()->whereRaw('1 = 0');
+        }
+
+        return app(AsesorCarteraQuery::class)->for($user);
     }
 
     public static function form(Form $form): Form
@@ -179,8 +197,8 @@ class AsesorResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('persona.dni')
-                    ->label('DNI')
+                Tables\Columns\TextColumn::make('codigo_asesor')
+                    ->label('Código')
                     ->searchable()
                     ->sortable(),
                 Tables\Columns\TextColumn::make('persona.nombre')
@@ -191,11 +209,14 @@ class AsesorResource extends Resource
                     ->label('Apellidos')
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('persona.correo')
-                    ->label('Correo'),
-                Tables\Columns\TextColumn::make('codigo_asesor')
-                    ->label('Código Asesor')
-                    ->searchable(),
+                Tables\Columns\TextColumn::make('grupos_count')
+                    ->label('Grupos')
+                    ->numeric()
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('integrantes_count')
+                    ->label('Integrantes')
+                    ->numeric()
+                    ->sortable(),
                 Tables\Columns\TextColumn::make('estado')
                     ->label('Estado')
                     ->badge()
