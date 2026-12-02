@@ -17,6 +17,7 @@ use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -98,7 +99,6 @@ it('registra un asesor con su persona y su usuario desde el formulario', functio
             'user' => [
                 'name' => 'ada',
                 'email' => 'ada.usuario@example.test',
-                'password' => 'secreto123',
             ],
             'codigo_asesor' => 'ASR-0001',
             'fecha_ingreso' => '2026-01-15',
@@ -113,7 +113,9 @@ it('registra un asesor con su persona y su usuario desde el formulario', functio
     expect($asesor->user_id)->toBe($user->id)
         ->and($asesor->estado)->toBe(EstadoRegistro::Activo)
         ->and($asesor->fecha_ingreso->toDateString())->toBe('2026-01-15')
-        ->and($user->hasRole('Asesor'))->toBeTrue();
+        ->and($user->hasRole('Asesor'))->toBeTrue()
+        ->and($user->must_change_password)->toBeTrue()
+        ->and(Hash::check('12345678', $user->fresh()->password))->toBeTrue();
 });
 
 it('muestra al asesor sólo su fila en el catálogo de asesores', function (): void {

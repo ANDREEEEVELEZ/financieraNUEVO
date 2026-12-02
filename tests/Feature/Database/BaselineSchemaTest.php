@@ -68,6 +68,13 @@ it('keeps active on the original users migration with a true default', function 
     $this->assertSame(1, (int) DB::table('users')->where('id', $id)->value('active'));
 });
 
+it('flags first-login password changes on users', function (): void {
+    $column = $this->column('users', 'must_change_password');
+
+    $this->assertSame('tinyint(1)', $column->COLUMN_TYPE);
+    $this->assertSame('0', $column->COLUMN_DEFAULT);
+});
+
 it('requires an account on every advisor row', function (): void {
     $this->assertSame('NO', $this->column('asesores', 'user_id')->IS_NULLABLE);
 
