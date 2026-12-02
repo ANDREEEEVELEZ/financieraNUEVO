@@ -1,10 +1,12 @@
 <?php
 
 use App\Aplicacion\Cartera\AsesorService;
+use App\Enums\EstadoPrestamo;
 use App\Enums\EstadoRegistro;
 use App\Models\Asesor;
 use App\Models\Grupo;
 use App\Models\Persona;
+use App\Models\Prestamo;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -27,6 +29,39 @@ it('rejects direct retirement while groups remain assigned', function (EstadoReg
     expect($asesor->user->fresh()->getRawOriginal())->toBe($accountBefore);
     expect($grupo->fresh()->getRawOriginal())->toBe($groupBefore);
 })->with([EstadoRegistro::Activo, EstadoRegistro::Inactivo]);
+
+it('rejects retirement while non-terminal loans remain in the portfolio', function (EstadoPrestamo $estado) {
+    $asesor = Asesor::factory()->create();
+    Prestamo::factory()->create(['asesor_id' => $asesor->id, 'estado' => $estado->value]);
+    $asesorBefore = $asesor->fresh()->getRawOriginal();
+    $accountBefore = $asesor->user->fresh()->getRawOriginal();
+
+    expect(fn () => app(AsesorService::class)->setActive($asesor, false))
+        ->toThrow(DomainException::class);
+
+    expect($asesor->fresh()->getRawOriginal())->toBe($asesorBefore)
+        ->and($asesor->user->fresh()->getRawOriginal())->toBe($accountBefore);
+})->with([
+    EstadoPrestamo::Pendiente,
+    EstadoPrestamo::Observado,
+    EstadoPrestamo::Aprobado,
+    EstadoPrestamo::Firmado,
+    EstadoPrestamo::Activo,
+]);
+
+it('allows retirement when only terminal loans remain', function (EstadoPrestamo $estado) {
+    $asesor = Asesor::factory()->create();
+    Prestamo::factory()->create(['asesor_id' => $asesor->id, 'estado' => $estado->value]);
+
+    app(AsesorService::class)->setActive($asesor, false);
+
+    expect($asesor->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($asesor->user->fresh()->active)->toBeFalse();
+})->with([
+    EstadoPrestamo::Finalizado,
+    EstadoPrestamo::Rechazado,
+    EstadoPrestamo::Cancelado,
+]);
 
 it('retires an advisor and account through the service when no groups remain assigned', function () {
     $asesor = Asesor::factory()->create();

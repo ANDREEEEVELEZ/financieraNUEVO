@@ -75,6 +75,10 @@ class AsesorService
                 throw new DomainException('El asesor todavía tiene grupos asignados. Reasígnalos a otro asesor antes de inactivarlo.');
             }
 
+            if (! $active && $asesor->prestamosNoTerminales()->exists()) {
+                throw new DomainException('El asesor tiene préstamos no terminales a su cargo. Reasigna la cartera antes de inactivarlo.');
+            }
+
             $asesor->update(['estado' => $active ? EstadoRegistro::Activo : EstadoRegistro::Inactivo]);
             $asesor->user?->update(['active' => $active]);
             if ($assignRole) {
