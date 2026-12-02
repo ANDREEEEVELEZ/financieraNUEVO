@@ -42,7 +42,11 @@ class AsesorService
         return DB::transaction(function () use ($asesor, $data): Asesor {
             $personaData = $data['persona'] ?? [];
             $userData = $data['user'] ?? [];
-            unset($data['persona'], $data['user']);
+            // The edit path owns persona, account and advisor fields only:
+            // lifecycle goes through setActive() (R1.3) and identity bindings
+            // plus the dni are fixed at alta.
+            unset($data['persona'], $data['user'], $data['estado'], $data['persona_id'], $data['user_id']);
+            unset($personaData['dni']);
 
             if ($personaData !== []) {
                 $asesor->persona?->update($personaData);

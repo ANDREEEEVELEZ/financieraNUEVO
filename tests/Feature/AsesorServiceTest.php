@@ -144,3 +144,53 @@ it('leaves no partial rows when a later step of the alta fails', function (strin
 
     expect([Persona::count(), User::count(), Asesor::count()])->toBe($antes);
 })->with(['correo de cuenta', 'codigo de asesor']);
+
+it('ignores lifecycle and identity keys when editing an advisor', function () {
+    $asesor = Asesor::factory()->create();
+    Grupo::factory()->create(['asesor_id' => $asesor->id]);
+    $personaAjena = Persona::factory()->create();
+    $cuentaAjena = User::factory()->create();
+    $personaId = $asesor->persona_id;
+    $userId = $asesor->user_id;
+
+    app(AsesorService::class)->update($asesor, [
+        'estado' => EstadoRegistro::Inactivo->value,
+        'persona_id' => $personaAjena->id,
+        'user_id' => $cuentaAjena->id,
+    ]);
+
+    expect($asesor->fresh()->estado)->toBe(EstadoRegistro::Activo)
+        ->and($asesor->fresh()->persona_id)->toBe($personaId)
+        ->and($asesor->fresh()->user_id)->toBe($userId);
+});
+
+it('keeps the dni immutable when editing an advisor', function () {
+    $asesor = Asesor::factory()->create();
+    $dniOriginal = $asesor->persona->dni;
+
+    app(AsesorService::class)->update($asesor, [
+        'persona' => ['dni' => '99888777'],
+    ]);
+
+    expect($asesor->persona->fresh()->dni)->toBe($dniOriginal);
+});
+
+it('updates persona, account and advisor fields and keeps a blank password', function () {
+    $asesor = Asesor::factory()->create();
+    $password = $asesor->user->getRawOriginal('password');
+
+    app(AsesorService::class)->update($asesor, [
+        'persona' => ['celular' => '911222333', 'correo' => 'editado@example.test'],
+        'user' => ['name' => 'nuevo.nombre', 'email' => 'nueva.cuenta@example.test', 'password' => ''],
+        'codigo_asesor' => 'ASR-0400',
+        'fecha_ingreso' => '2026-03-01',
+    ]);
+
+    expect($asesor->persona->fresh()->celular)->toBe('911222333')
+        ->and($asesor->persona->fresh()->correo)->toBe('editado@example.test')
+        ->and($asesor->user->fresh()->name)->toBe('nuevo.nombre')
+        ->and($asesor->user->fresh()->email)->toBe('nueva.cuenta@example.test')
+        ->and($asesor->user->fresh()->getRawOriginal('password'))->toBe($password)
+        ->and($asesor->fresh()->codigo_asesor)->toBe('ASR-0400')
+        ->and($asesor->fresh()->fecha_ingreso->toDateString())->toBe('2026-03-01');
+});
