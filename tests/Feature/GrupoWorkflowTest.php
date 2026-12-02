@@ -532,6 +532,70 @@ it('renders the group table within a flat query budget', function (): void {
     expect($queries)->toBeLessThan(45);
 });
 
+it('denies an advisor transferring into a foreign portfolio with 403', function (string $entry): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+    Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
+    $user = User::factory()->create();
+    $user->assignRole('Asesor');
+    $advisor = Asesor::factory()->create(['user_id' => $user->id, 'estado' => EstadoRegistro::Activo]);
+    $foreign = Asesor::factory()->create(['estado' => EstadoRegistro::Activo]);
+    $origen = Grupo::factory()->create(['asesor_id' => $advisor->id]);
+    $destino = Grupo::factory()->create(['asesor_id' => $foreign->id]);
+    $member = Cliente::factory()->create(['asesor_id' => $advisor->id]);
+    $membership = GrupoCliente::factory()->create(['grupo_id' => $origen->id, 'cliente_id' => $member->id, 'rol' => GrupoCliente::ROL_LIDER, 'fecha_ingreso' => '2026-01-02']);
+    $before = $membership->fresh()->getRawOriginal();
+    $data = ['cliente_id' => $member->id, 'grupo_destino_id' => $destino->id, 'fecha_salida' => '2026-02-02'];
+
+    // Raw callMountedAction keeps the 403 response inspectable via invade();
+    // Filament's callAction helper would abort on the null component.
+    $page = $entry === 'edit'
+        ? Livewire::actingAs($user)->test(EditGrupo::class, ['record' => $origen->getRouteKey()])
+        : Livewire::actingAs($user)->test(ListGrupos::class);
+    if ($entry === 'list') {
+        $data['grupo_origen_id'] = $origen->id;
+    }
+    $page->mountAction('transferirIntegrante');
+    $page->setActionData($data);
+    $page->call('callMountedAction');
+
+    // After the aborted run the component instance is null; the response
+    // is still reachable through the protected lastState of the Testable.
+    $status = \Livewire\invade($page)->lastState->getResponse()->status();
+
+    expect($status)->toBe(403)
+        ->and($membership->fresh()->getRawOriginal())->toBe($before)
+        ->and($origen->clientes()->count())->toBe(1)
+        ->and($destino->todosLosIntegrantes()->count())->toBe(0)
+        ->and($member->fresh()->asesor_id)->toBe($advisor->id);
+})->with(['edit', 'list']);
+
+it('lets a credit supervisor transfer between portfolios from the list page', function (): void {
+    Filament::setCurrentPanel(Filament::getPanel('dashboard'));
+    Role::firstOrCreate(['name' => 'Jefe de creditos', 'guard_name' => 'web']);
+    $jefe = User::factory()->create();
+    $jefe->assignRole('Jefe de creditos');
+    $origen = Grupo::factory()->create();
+    $destino = Grupo::factory()->create();
+    $member = Cliente::factory()->create(['asesor_id' => $origen->asesor_id]);
+    $membership = GrupoCliente::factory()->create(['grupo_id' => $origen->id, 'cliente_id' => $member->id, 'fecha_ingreso' => '2026-01-02']);
+
+    Livewire::actingAs($jefe)->test(ListGrupos::class)
+        ->callAction('transferirIntegrante', [
+            'grupo_origen_id' => $origen->id,
+            'cliente_id' => $member->id,
+            'grupo_destino_id' => $destino->id,
+            'fecha_salida' => '2026-02-02',
+        ])
+        ->assertHasNoActionErrors();
+
+    expect($membership->fresh()->fecha_salida?->toDateString())->toBe('2026-02-02')
+        ->and($membership->fresh()->estado)->toBe(EstadoRegistro::Inactivo)
+        ->and($origen->clientes()->count())->toBe(0)
+        ->and($destino->clientes()->whereKey($member->id)->exists())->toBeTrue()
+        ->and($member->fresh()->asesor_id)->toBe($destino->asesor_id)
+        ->and($member->fresh()->asesor_asignado_por_id)->toBe($jefe->id);
+});
+
 it('preserves the portfolio when a service update omits the advisor', function () {
     $advisor = Asesor::factory()->create();
     $group = Grupo::factory()->create(['asesor_id' => $advisor->id]);
