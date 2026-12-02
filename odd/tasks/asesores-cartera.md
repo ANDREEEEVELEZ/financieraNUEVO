@@ -99,3 +99,8 @@ quién ve qué en la cartera.
   ausencia de datos personales, 404 por URL ajena y 403 en la ficha propia.
   Dos tests de `CarPersonalResourcesTest` afirmaban el contrato anterior
   (catálogo negado al asesor y DNI en el listado) y se reescribieron.
+
+- L5 — 2026-12-01: `CarteraDemoSeeder` deja una cartera sintética tras
+  `migrate:fresh --seed` (asesor ASR-0001, un grupo, tres integrantes) y da
+  `super_admin` al operador de demo, para que S1 se pueda verificar con datos
+  reales. Sin datos personales reales.

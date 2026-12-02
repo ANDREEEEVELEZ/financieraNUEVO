@@ -19,5 +19,6 @@ class DatabaseSeeder extends Seeder
 
         $this->call(TramoCreditoSeeder::class);
         $this->call(ProductoFinancieroSeeder::class);
+        $this->call(CarteraDemoSeeder::class);
     }
 }
