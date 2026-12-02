@@ -8,14 +8,13 @@ use App\Models\User;
 /**
  * Portfolio rules for asesores.
  *
- * Advisors never manage the asesor catalog; only operations and credit
- * supervisors can. Unknown roles fail closed.
+ * Only super_admin manages the asesor catalog (create, update, retire);
+ * supervisors have read access and advisors see only their own row. Unknown
+ * roles fail closed.
  */
 class AsesorPolicy
 {
     private const ADMIN_ROLES = ['super_admin', 'Jefe de operaciones', 'Jefe de creditos'];
-
-    private const MANAGER_ROLES = ['super_admin', 'Jefe de operaciones'];
 
     public function viewAny(User $user): bool
     {
@@ -37,12 +36,12 @@ class AsesorPolicy
 
     public function create(User $user): bool
     {
-        return $user->active && $user->hasAnyRole(self::MANAGER_ROLES);
+        return $user->active && $user->hasRole('super_admin');
     }
 
     public function update(User $user, Asesor $asesor): bool
     {
-        return $user->active && $user->hasAnyRole(self::MANAGER_ROLES);
+        return $user->active && $user->hasRole('super_admin');
     }
 
     public function delete(User $user, Asesor $asesor): bool
