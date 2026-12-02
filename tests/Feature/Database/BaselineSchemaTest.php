@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Database;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\Support\BaselineSchemaFixtures;
@@ -65,6 +66,25 @@ it('keeps active on the original users migration with a true default', function 
     $id = $this->newUser();
 
     $this->assertSame(1, (int) DB::table('users')->where('id', $id)->value('active'));
+});
+
+it('requires an account on every advisor row', function (): void {
+    $this->assertSame('NO', $this->column('asesores', 'user_id')->IS_NULLABLE);
+
+    try {
+        DB::table('asesores')->insert([
+            'persona_id' => $this->newPersona(),
+            'user_id' => null,
+            'fecha_ingreso' => '2026-01-01',
+            'estado' => 'activo',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->fail('Expected the database to reject an advisor without an account.');
+    } catch (QueryException $exception) {
+        $this->assertSame(1048, (int) $exception->errorInfo[1], $exception->getMessage());
+    }
 });
 
 it('puts estado on every domain table except append only loan history', function (): void {

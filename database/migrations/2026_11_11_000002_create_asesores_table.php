@@ -11,7 +11,7 @@ return new class extends Migration
         Schema::create('asesores', function (Blueprint $table) {
             $table->id();
             $table->foreignId('persona_id')->unique()->constrained('personas')->restrictOnDelete();
-            $table->foreignId('user_id')->nullable()->unique()->constrained('users')->restrictOnDelete();
+            $table->foreignId('user_id')->unique()->constrained('users')->restrictOnDelete();
             $table->string('codigo_asesor', 20)->nullable()->unique();
             $table->date('fecha_ingreso');
             $table->string('estado', 20)->default('activo');

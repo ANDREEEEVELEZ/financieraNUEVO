@@ -12,6 +12,7 @@ use App\Models\Persona;
 use App\Models\Prestamo;
 use App\Models\PrestamoHistorial;
 use App\Models\ProductoFinanciero;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 
@@ -21,7 +22,7 @@ describe('Relaciones financieras', function () {
     it('conecta el préstamo con grupo, asesor, producto, participaciones, cuotas, pagos e historial', function () {
         $asesor = Asesor::query()->create([
             'persona_id' => Persona::factory()->create()->id,
-            'user_id' => null,
+            'user_id' => User::factory()->create()->id,
             'codigo_asesor' => null,
             'fecha_ingreso' => now()->toDateString(),
             'estado' => 'activo',

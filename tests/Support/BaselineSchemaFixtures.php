@@ -97,6 +97,7 @@ trait BaselineSchemaFixtures
     {
         return DB::table('asesores')->insertGetId([
             'persona_id' => $this->newPersona(),
+            'user_id' => $this->newUser(),
             'fecha_ingreso' => '2026-01-01',
             'estado' => 'activo',
             'created_at' => now(),
