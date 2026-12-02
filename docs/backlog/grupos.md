@@ -10,6 +10,6 @@
 | ID | Rebanada | Estado | Depende de | PRD § | Task | Commit |
 |---|---|---|---|---|---|---|
 | R3.1 | Creación de grupo con integrantes y líder | `terminado` | R2.1 | §5 CU-1 | `../../odd/tasks/r3.1-creacion-grupo.md` | `979cfe1` |
-| R3.2 | Gestión de integrantes | `por_hacer` | R3.1 | §5 CU-2 | — | — |
+| R3.2 | Gestión de integrantes | `en_curso` | R3.1 | §5 CU-2 | `../../odd/tasks/r3.2-gestion-integrantes.md` | — |
 | R3.3 | Transferencia entre grupos | `por_hacer` | R3.2 | §5 CU-3 | — | — |
 | R3.4 | Retiro de grupo | `por_hacer` | R3.2 | §5 CU-4 | — | — |

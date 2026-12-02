@@ -58,7 +58,7 @@ class Asesor extends DomainModel
     public function prestamosNoTerminales(): HasMany
     {
         return $this->hasMany(Prestamo::class)
-            ->whereIn('prestamos.estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES);
+            ->whereIn('prestamos.estado', Grupo::estadosPrestamoNoTerminales());
     }
 
     /**

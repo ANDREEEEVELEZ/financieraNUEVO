@@ -44,10 +44,14 @@ class GrupoMembershipService
                 throw new DomainException('El grupo conserva membresías vigentes. Revise sus integrantes antes de reactivarlo.');
             }
 
+            // Reactivation flips the state first: addMember only accepts an
+            // active group. The whole operation stays in this transaction,
+            // so a failure rolls the state change back.
+            $group->update(['estado' => EstadoRegistro::Activo]);
+
             foreach ($ids as $id) {
                 $this->addMember($group, $clients->find($id), $entryDate, $id === (int) $leader ? GrupoCliente::ROL_LIDER : GrupoCliente::ROL_MIEMBRO);
             }
-            $group->update(['estado' => EstadoRegistro::Activo]);
 
             return $group;
         });
@@ -201,7 +205,7 @@ class GrupoMembershipService
             // asesor_origen_id never changes (ADR 0007 §2.3).
             Prestamo::query()
                 ->where('grupo_id', $grupo->id)
-                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES)
+                ->whereIn('estado', Grupo::estadosPrestamoNoTerminales())
                 ->lockForUpdate()
                 ->update(['asesor_id' => $asesorId]);
 
@@ -223,6 +227,9 @@ class GrupoMembershipService
         return DB::transaction(function () use ($grupo, $cliente, $fechaIngreso, $rol): GrupoCliente {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $cliente = $this->lockClients([$cliente->id])->firstOrFail();
+            if ($grupo->estado !== EstadoRegistro::Activo) {
+                throw new DomainException('No se puede modificar la composición de un grupo inactivo.');
+            }
             if ($cliente->estado !== EstadoRegistro::Activo || $cliente->asesor_id !== $grupo->asesor_id) {
                 throw new DomainException('Seleccione integrantes activos de la cartera del grupo.');
             }
@@ -266,6 +273,9 @@ class GrupoMembershipService
         return DB::transaction(function () use ($grupo, $cliente, $fechaSalida): GrupoCliente {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $cliente = $this->lockClients([$cliente->id])->firstOrFail();
+            if ($grupo->estado !== EstadoRegistro::Activo) {
+                throw new DomainException('No se puede modificar la composición de un grupo inactivo.');
+            }
             if ($grupo->tienePrestamosNoTerminados()) {
                 throw new DomainException('No se puede remover integrantes de un grupo con préstamos activos.');
             }
@@ -305,6 +315,14 @@ class GrupoMembershipService
             $cliente = $this->lockClients([$cliente->id])->firstOrFail();
             if ($origen->is($destino)) {
                 throw new DomainException('El grupo destino debe ser distinto del grupo origen.');
+            }
+
+            if ($origen->estado !== EstadoRegistro::Activo) {
+                throw new DomainException('No se puede transferir integrantes de un grupo inactivo.');
+            }
+
+            if ($destino->estado !== EstadoRegistro::Activo) {
+                throw new DomainException('No se puede transferir integrantes a un grupo inactivo.');
             }
 
             if ($origen->tienePrestamosNoTerminados()) {

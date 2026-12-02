@@ -292,7 +292,7 @@ class EditGrupo extends EditRecord
             ->whereKeyNot($this->record->getKey())
             ->where('estado', EstadoRegistro::Activo->value)
             ->whereDoesntHave('prestamos', fn ($query) => $query
-                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES))
+                ->whereIn('estado', Grupo::estadosPrestamoNoTerminales()))
             ->orderBy('nombre')
             ->pluck('nombre', 'id')
             ->all();

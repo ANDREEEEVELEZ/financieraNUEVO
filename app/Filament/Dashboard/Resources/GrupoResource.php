@@ -172,7 +172,7 @@ class GrupoResource extends Resource
                 ->sortable(),
             Tables\Columns\TextColumn::make('miembros_actuales')
                 ->label('N° Integrantes')
-                ->getStateUsing(fn (Grupo $record): int => $record->clientes()->count()),
+                ->getStateUsing(fn (Grupo $record): int => (int) ($record->clientes_count ?? $record->clientes()->count())),
             Tables\Columns\TextColumn::make('fecha_registro')
                 ->label('Fecha de Registro')
                 ->date('d/m/Y')
@@ -189,10 +189,8 @@ class GrupoResource extends Resource
             Tables\Columns\TextColumn::make('lider')
                 ->label('Líder Grupal')
                 ->getStateUsing(function (Grupo $record): string {
-                    $lider = $record->clientes()
-                        ->wherePivot('rol', GrupoCliente::ROL_LIDER)
-                        ->with('persona')
-                        ->first();
+                    $lider = $record->clientes->loadMissing('persona')
+                        ->first(fn (Cliente $cliente): bool => $cliente->pivot->rol === GrupoCliente::ROL_LIDER);
 
                     return $lider?->persona
                         ? $lider->persona->nombre.' '.$lider->persona->apellidos
@@ -200,19 +198,19 @@ class GrupoResource extends Resource
                 }),
             Tables\Columns\TextColumn::make('ex_integrantes')
                 ->label('Ex-integrantes')
-                ->getStateUsing(fn (Grupo $record): string => $record->exIntegrantes()->count().' ex-integrantes')
+                ->getStateUsing(fn (Grupo $record): string => ((int) ($record->ex_integrantes_count ?? $record->exIntegrantes()->count())).' ex-integrantes')
                 ->badge()
-                ->color(fn (Grupo $record): string => $record->exIntegrantes()->count() === 0 ? 'gray' : 'warning')
+                ->color(fn (Grupo $record): string => ((int) ($record->ex_integrantes_count ?? $record->exIntegrantes()->count())) === 0 ? 'gray' : 'warning')
                 ->tooltip(fn (Grupo $record): string => $record->ex_integrantes_nombres ?: 'No hay ex-integrantes'),
             Tables\Columns\IconColumn::make('prestamos_no_terminados')
                 ->label('Préstamos')
-                ->getStateUsing(fn (Grupo $record): bool => $record->tienePrestamosNoTerminados())
+                ->getStateUsing(fn (Grupo $record): bool => ($record->prestamos_no_terminales_count ?? $record->prestamosNoTerminales()->count()) > 0)
                 ->boolean()
                 ->trueIcon('heroicon-o-lock-closed')
                 ->falseIcon('heroicon-o-lock-open')
                 ->trueColor('danger')
                 ->falseColor('success')
-                ->tooltip(fn (Grupo $record): string => $record->tienePrestamosNoTerminados()
+                ->tooltip(fn (Grupo $record): string => ($record->prestamos_no_terminales_count ?? $record->prestamosNoTerminales()->count()) > 0
                     ? 'Grupo con préstamos no terminados: no se pueden modificar integrantes.'
                     : 'Grupo sin préstamos no terminados: se pueden modificar integrantes.'),
         ];
@@ -305,12 +303,16 @@ class GrupoResource extends Resource
                         ->modalHeading('Inactivar Grupos Seleccionados')
                         ->modalSubmitActionLabel('Sí, inactivar')
                         ->action(function ($records): void {
+                            // Authorize the whole batch before mutating: a
+                            // denial must not leave earlier records retired.
+                            foreach ($records as $record) {
+                                Gate::authorize('update', $record);
+                            }
+
                             $count = 0;
                             $blocked = 0;
 
                             foreach ($records as $record) {
-                                Gate::authorize('update', $record);
-
                                 try {
                                     if ($record->estado === EstadoRegistro::Activo && app(GrupoMembershipService::class)->retireGroup($record)) {
                                         $count++;
@@ -386,16 +388,30 @@ class GrupoResource extends Resource
                                 ->required(),
                         ])
                         ->action(function ($records, array $data): void {
+                            // Authorize the whole batch before mutating: a
+                            // denial must not leave earlier records reassigned.
                             foreach ($records as $record) {
                                 Gate::authorize('update', $record);
+                            }
 
-                                app(GrupoMembershipService::class)->changeAdvisor($record, (int) $data['asesor_id'], Filament::auth()->user());
+                            $count = 0;
+                            $blocked = 0;
+
+                            foreach ($records as $record) {
+                                try {
+                                    app(GrupoMembershipService::class)->changeAdvisor($record, (int) $data['asesor_id'], Filament::auth()->user());
+                                    $count++;
+                                } catch (DomainException) {
+                                    $blocked++;
+                                }
                             }
 
                             Notification::make()
                                 ->success()
-                                ->title('Asesor actualizado')
-                                ->body('El asesor de los grupos seleccionados y de sus clientes fue actualizado.')
+                                ->title($count > 0 ? 'Asesor actualizado' : 'Sin cambios')
+                                ->body($count > 0
+                                    ? "El asesor de {$count} grupos y de sus clientes fue actualizado.".($blocked > 0 ? " {$blocked} no se pudieron reasignar." : '')
+                                    : 'Ningún grupo pudo ser reasignado.')
                                 ->send();
                         }),
                 ]),
@@ -412,7 +428,13 @@ class GrupoResource extends Resource
 
         return parent::getEloquentQuery()
             ->visiblePorUsuario($user)
-            ->with('asesor.persona');
+            // PRD grupos §8: the list screen must not run a query per row.
+            ->with([
+                'asesor.persona',
+                'clientes.persona',
+                'exIntegrantes.persona',
+            ])
+            ->withCount(['clientes', 'exIntegrantes', 'prestamosNoTerminales']);
     }
 
     public static function getRelations(): array
