@@ -386,7 +386,7 @@ it('rejects an inactive advisor in bulk reassignment without changing the portfo
         ->and($member->fresh()->asesor_id)->toBe($advisor->id);
 });
 
-it('preserves the advisor owner when an advisor forges an ordinary edit', function (): void {
+it('lets an advisor reassign their own group and its members', function (): void {
     Filament::setCurrentPanel(Filament::getPanel('dashboard'));
     Role::firstOrCreate(['name' => 'Asesor', 'guard_name' => 'web']);
     $user = User::factory()->create();
@@ -401,9 +401,9 @@ it('preserves the advisor owner when an advisor forges an ordinary edit', functi
         ->fillForm(['asesor_id' => $other->id, 'nombre' => 'Grupo propio'])
         ->call('save')->assertHasNoFormErrors();
 
-    expect($group->fresh()->asesor_id)->toBe($advisor->id)
+    expect($group->fresh()->asesor_id)->toBe($other->id)
         ->and($group->fresh()->nombre)->toBe('Grupo propio')
-        ->and($member->fresh()->asesor_id)->toBe($advisor->id);
+        ->and($member->fresh()->asesor_id)->toBe($other->id);
 });
 
 it('rejects inactive advisors on ordinary edits without changing the portfolio', function (): void {

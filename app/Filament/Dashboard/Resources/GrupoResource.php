@@ -41,8 +41,9 @@ class GrupoResource extends Resource
                             ->rules([\Illuminate\Validation\Rule::exists('asesores', 'id')->where('estado', EstadoRegistro::Activo->value)])
                             ->searchable()
                             ->preload()
-                            ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
-                            ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
+                            ->required(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos']))
+                            ->visible(fn (string $operation): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos'])
+                                || ($operation === 'edit' && self::userHasAnyRole(['Asesor'])))
                             ->prefixIcon('heroicon-o-user'),
                         Forms\Components\TextInput::make('nombre')
                             ->label('Nombre del Grupo')
@@ -63,8 +64,7 @@ class GrupoResource extends Resource
                             ->options(EstadoRegistro::class)
                             ->default(EstadoRegistro::Activo)
                             ->prefixIcon('heroicon-o-check-circle')
-                            ->disabled()
-                            ->dehydrated(),
+                            ->disabled(),
                     ])->columns(2),
                 Forms\Components\Section::make('Integrantes del Grupo')
                     ->description('Selecciona los integrantes iniciales y su líder. Después podrás gestionarlos desde las acciones del grupo.')
@@ -375,7 +375,7 @@ class GrupoResource extends Resource
                     Tables\Actions\BulkAction::make('cambiar_asesor')
                         ->label('Cambiar Asesor')
                         ->icon('heroicon-o-user')
-                        ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de operaciones']))
+                        ->visible(fn (): bool => self::userHasAnyRole(['super_admin', 'Jefe de creditos', 'Asesor']))
                         ->form([
                             Forms\Components\Select::make('asesor_id')
                                 ->label('Nuevo Asesor')
@@ -388,7 +388,7 @@ class GrupoResource extends Resource
                             foreach ($records as $record) {
                                 Gate::authorize('update', $record);
 
-                                app(GrupoMembershipService::class)->changeAdvisor($record, (int) $data['asesor_id']);
+                                app(GrupoMembershipService::class)->changeAdvisor($record, (int) $data['asesor_id'], Filament::auth()->user());
                             }
 
                             Notification::make()

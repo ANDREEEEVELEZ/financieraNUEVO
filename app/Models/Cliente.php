@@ -7,6 +7,7 @@ use App\Enums\EstadoRegistro;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Cliente extends DomainModel
 {
@@ -66,6 +67,27 @@ class Cliente extends DomainModel
     public function asesorAsignadoPor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'asesor_asignado_por_id');
+    }
+
+    public function prestamos(): HasMany
+    {
+        return $this->hasMany(Prestamo::class);
+    }
+
+    /**
+     * Non-terminal loans owned by this client's advisor today. Reassignment
+     * moves them (INV-CAR-11); terminal loans keep the advisor that closed
+     * them.
+     */
+    public function prestamosNoTerminales(): HasMany
+    {
+        return $this->prestamos()
+            ->whereIn('prestamos.estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES);
+    }
+
+    public function tienePrestamosNoTerminales(): bool
+    {
+        return $this->prestamosNoTerminales()->exists();
     }
 
     /**

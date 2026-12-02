@@ -23,7 +23,7 @@ describe('Modelo Grupo', function () {
     it('relaciona integrantes actuales y conserva su estado de membresia', function () {
         $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
-        $cliente = Cliente::factory()->create();
+        $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
         $membership = $service->addMember($grupo, $cliente);
 
@@ -36,7 +36,7 @@ describe('Modelo Grupo', function () {
     it('mueve al integrante al historial y desactiva el grupo vacio', function () {
         $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
-        $cliente = Cliente::factory()->create();
+        $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
         $service->addMember($grupo, $cliente);
         $membership = $service->removeMember($grupo, $cliente);
@@ -52,7 +52,7 @@ describe('Modelo Grupo', function () {
     it('deriva el numero de integrantes sin contador almacenado', function () {
         $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
-        $clientes = Cliente::factory()->count(2)->create();
+        $clientes = Cliente::factory()->count(2)->create(['asesor_id' => $grupo->asesor_id]);
 
         foreach ($clientes as $cliente) {
             $service->addMember($grupo, $cliente);
@@ -68,8 +68,8 @@ describe('Modelo Grupo', function () {
     it('rechaza remover al lider mientras queden integrantes', function () {
         $service = app(GrupoMembershipService::class);
         $grupo = Grupo::factory()->create();
-        $lider = Cliente::factory()->create();
-        $miembro = Cliente::factory()->create();
+        $lider = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+        $miembro = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
 
         $service->addMember($grupo, $lider, null, GrupoCliente::ROL_LIDER);
         $service->addMember($grupo, $miembro);

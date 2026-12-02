@@ -46,7 +46,7 @@ describe('Modelo Cliente', function () {
     it('detecta el grupo activo del cliente', function () {
         $service = app(GrupoMembershipService::class);
         $cliente = Cliente::factory()->create();
-        $grupo = Grupo::factory()->create();
+        $grupo = Grupo::factory()->create(['asesor_id' => $cliente->asesor_id]);
 
         $service->addMember($grupo, $cliente);
 
@@ -57,8 +57,8 @@ describe('Modelo Cliente', function () {
     it('rechaza pertenecer a dos grupos activos', function () {
         $service = app(GrupoMembershipService::class);
         $cliente = Cliente::factory()->create();
-        $grupo = Grupo::factory()->create();
-        $otroGrupo = Grupo::factory()->create();
+        $grupo = Grupo::factory()->create(['asesor_id' => $cliente->asesor_id]);
+        $otroGrupo = Grupo::factory()->create(['asesor_id' => $cliente->asesor_id]);
 
         $service->addMember($grupo, $cliente);
 
@@ -69,8 +69,8 @@ describe('Modelo Cliente', function () {
     it('distingue grupos actuales de grupos anteriores', function () {
         $service = app(GrupoMembershipService::class);
         $cliente = Cliente::factory()->create();
-        $primerGrupo = Grupo::factory()->create();
-        $segundoGrupo = Grupo::factory()->create();
+        $primerGrupo = Grupo::factory()->create(['asesor_id' => $cliente->asesor_id]);
+        $segundoGrupo = Grupo::factory()->create(['asesor_id' => $cliente->asesor_id]);
 
         $service->addMember($primerGrupo, $cliente);
         $service->removeMember($primerGrupo, $cliente);

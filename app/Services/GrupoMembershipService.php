@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Enums\EstadoRegistro;
+use App\Models\Asesor;
 use App\Models\Cliente;
 use App\Models\Grupo;
 use App\Models\GrupoCliente;
+use App\Models\Prestamo;
 use App\Models\User;
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
@@ -110,6 +112,9 @@ class GrupoMembershipService
     {
         return DB::transaction(function () use ($grupo, $data, $actor): Grupo {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
+            // Lifecycle is a guarded transition (activateGroup/retireGroup);
+            // an ordinary edit never writes estado.
+            unset($data['estado']);
             $advisorId = $data['asesor_id'] ?? $grupo->asesor_id;
             unset($data['asesor_id']);
             $grupo->update($data);
@@ -127,6 +132,17 @@ class GrupoMembershipService
         DB::transaction(function () use ($grupo, $asesorId, $actor): void {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $members = $this->lockCurrentClients($grupo);
+
+            $destinoExiste = Asesor::query()
+                ->whereKey($asesorId)
+                ->where('estado', EstadoRegistro::Activo->value)
+                ->lockForUpdate()
+                ->exists();
+
+            if (! $destinoExiste) {
+                throw new DomainException('El asesor destino no existe o está inactivo.');
+            }
+
             $assignment = [
                 'asesor_id' => $asesorId,
                 'asesor_desde' => now()->toDateString(),
@@ -134,8 +150,21 @@ class GrupoMembershipService
             ];
             $grupo->update($assignment);
 
-            $members->each(function (Cliente $cliente) use ($assignment): void {
+            // INV-CAR-11 (dominio §3 row 9): the group's non-terminal loans
+            // follow the new owner, as does each current member with their own
+            // non-terminal loans. Terminal loans keep their closing advisor and
+            // asesor_origen_id never changes (ADR 0007 §2.3).
+            Prestamo::query()
+                ->where('grupo_id', $grupo->id)
+                ->whereIn('estado', Grupo::ESTADOS_PRESTAMO_NO_TERMINALES)
+                ->lockForUpdate()
+                ->update(['asesor_id' => $asesorId]);
+
+            $members->each(function (Cliente $cliente) use ($assignment, $asesorId): void {
                 $cliente->update($assignment);
+                $cliente->prestamosNoTerminales()
+                    ->lockForUpdate()
+                    ->update(['asesor_id' => $asesorId]);
             });
         });
     }
@@ -149,6 +178,10 @@ class GrupoMembershipService
         return DB::transaction(function () use ($grupo, $cliente, $fechaIngreso, $rol): GrupoCliente {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
             $cliente = $this->lockClients([$cliente->id])->firstOrFail();
+            if ($cliente->estado !== EstadoRegistro::Activo || $cliente->asesor_id !== $grupo->asesor_id) {
+                throw new DomainException('Seleccione integrantes activos de la cartera del grupo.');
+            }
+
             if ($this->currentMembership($grupo, $cliente) !== null) {
                 throw new DomainException('El cliente ya pertenece a este grupo.');
             }
@@ -218,8 +251,9 @@ class GrupoMembershipService
         Grupo $destino,
         Cliente $cliente,
         ?string $fechaSalida = null,
+        ?User $actor = null,
     ): GrupoCliente {
-        return DB::transaction(function () use ($origen, $destino, $cliente, $fechaSalida): GrupoCliente {
+        return DB::transaction(function () use ($origen, $destino, $cliente, $fechaSalida, $actor): GrupoCliente {
             $groups = $this->lockGroups([$origen->id, $destino->id])->keyBy('id');
             $origen = $groups->get($origen->id);
             $destino = $groups->get($destino->id);
@@ -266,8 +300,19 @@ class GrupoMembershipService
                 'estado' => EstadoRegistro::Activo,
             ]);
 
-            $cliente->asesor_id = $destino->asesor_id;
-            $cliente->save();
+            // The transfer may change the client's owner (ADR 0007 §2.3): the
+            // assignment is recorded with date and actor, and the client's
+            // non-terminal loans follow the new owner (INV-CAR-11).
+            if ($cliente->asesor_id !== $destino->asesor_id) {
+                $cliente->fill([
+                    'asesor_id' => $destino->asesor_id,
+                    'asesor_desde' => now()->toDateString(),
+                    'asesor_asignado_por_id' => $actor?->id,
+                ])->save();
+                $cliente->prestamosNoTerminales()
+                    ->lockForUpdate()
+                    ->update(['asesor_id' => $destino->asesor_id]);
+            }
 
             $this->deactivateGroupIfEmpty($origen);
 

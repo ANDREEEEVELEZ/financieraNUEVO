@@ -119,6 +119,7 @@ class ListGrupos extends ListRecords
                             $destino,
                             Cliente::findOrFail($data['cliente_id']),
                             $data['fecha_salida'],
+                            Filament::auth()->user(),
                         );
                     } catch (DomainException $exception) {
                         Notification::make()

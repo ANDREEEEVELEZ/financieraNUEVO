@@ -46,8 +46,9 @@ class ClienteService
         return DB::transaction(function () use ($client, $data, $user): Cliente {
             $client = Cliente::query()->lockForUpdate()->findOrFail($client->id);
             if ($user->hasRole('Asesor')) {
+                // CU-5: an advisor may reassign clients of their own portfolio;
+                // the alta still forces their portfolio, the edición does not.
                 abort_unless($user->asesor !== null && $client->asesor_id === $user->asesor->id, 403);
-                $data['asesor_id'] = $client->asesor_id;
             }
 
             if (array_key_exists('asesor_id', $data)
@@ -56,10 +57,12 @@ class ClienteService
                 throw new DomainException('No se puede reasignar individualmente a un cliente con membresía vigente. Gestione la cartera desde el grupo.');
             }
 
+            $reasignado = false;
             if (array_key_exists('asesor_id', $data) && (int) $data['asesor_id'] !== $client->asesor_id) {
                 $this->requireActiveAsesor((int) $data['asesor_id'], 'El asesor destino no existe o está inactivo.');
                 $data['asesor_desde'] = now()->toDateString();
                 $data['asesor_asignado_por_id'] = $user->id;
+                $reasignado = true;
             }
 
             $personData = $data['persona'] ?? [];
@@ -68,6 +71,15 @@ class ClienteService
                 $client->persona?->update($personData);
             }
             $client->update($data);
+
+            // INV-CAR-11: non-terminal loans follow the new owner; terminal
+            // loans keep the advisor that closed them; asesor_origen_id never
+            // changes (ADR 0007 §2.3).
+            if ($reasignado) {
+                $client->prestamosNoTerminales()
+                    ->lockForUpdate()
+                    ->update(['asesor_id' => (int) $data['asesor_id']]);
+            }
 
             return $client;
         });
