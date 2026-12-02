@@ -3,8 +3,10 @@
 namespace App\Models;
 
 use App\Enums\EstadoRegistro;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class Asesor extends DomainModel
 {
@@ -46,5 +48,35 @@ class Asesor extends DomainModel
     public function clientes(): HasMany
     {
         return $this->hasMany(Cliente::class);
+    }
+
+    /**
+     * Memberships of the groups owned by this advisor.
+     *
+     * Used to derive the current member count without loading every row.
+     */
+    public function membresias(): HasManyThrough
+    {
+        return $this->hasManyThrough(GrupoCliente::class, Grupo::class, 'asesor_id', 'grupo_id');
+    }
+
+    /**
+     * Scope the cartera for the authenticated user. Unknown roles fail closed.
+     */
+    public function scopeVisiblePorUsuario(Builder $query, User $user): Builder
+    {
+        if (! $user->hasActiveAccess()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        if ($user->hasRole('Asesor')) {
+            return $query->where('asesores.user_id', $user->id);
+        }
+
+        if ($user->hasAnyRole(['super_admin', 'Jefe de operaciones', 'Jefe de creditos'])) {
+            return $query;
+        }
+
+        return $query->whereRaw('1 = 0');
     }
 }

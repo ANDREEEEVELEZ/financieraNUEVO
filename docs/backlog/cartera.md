@@ -9,7 +9,7 @@
 
 | ID | Rebanada | Estado | Depende de | PRD § | Task | Commit |
 |---|---|---|---|---|---|---|
-| R1.1 | Panel de asesores con su cartera | `por_hacer` | — | §5 CU-1 | `../../odd/tasks/asesores-cartera.md` | — |
+| R1.1 | Panel de asesores con su cartera | `en_curso` | — | §5 CU-1 | `../../odd/tasks/asesores-cartera.md` | — |
 | R1.2 | Alta y edición de asesor | `por_hacer` | R1.1 | §5 CU-2 | — | — |
 | R1.3 | Retiro de asesor | `por_hacer` | R1.2 | §5 CU-3 | — | — |
 | R2.1 | Alta y edición de cliente | `por_hacer` | R1.2 | §5 CU-4 | — | — |

@@ -1,7 +1,7 @@
 # Asesores y cartera
 
-Rama: `feat/asesores-cartera`, creada desde `feat/schema-baseline` en `4d14275`
-(integración del baseline cerrada, sobre P0 `45c7e72`). La integración en
+Rama: `feat/asesores-cartera`, creada desde `feat/schema-baseline` en `45ac759`
+(baseline de 19 tablas cerrado, con la suite en verde). La integración en
 `desarrollo` es una decisión posterior, no parte de esta rebanada. Entrega:
 cadena local autorizada; sin push, PR ni merge. Runner: Pest sobre MySQL
 `financiera_pruebas`. Backlog: `R1.1`.
@@ -36,9 +36,9 @@ Decisiones:
   INV-ACC-* — docs/dominio/acceso.md
 
 Estado:
-  rama: feat/asesores-cartera desde 4d14275
-  código: sin implementar
-  siguiente: T1 — revisar índices y consulta base
+  rama: feat/asesores-cartera desde 45ac759
+  código: T1 y T2 entregados; scope, relación y servicio de lectura
+  siguiente: T3 — pantalla de asesores sobre la consulta
 
 Handoff:
   (sin sesiones previas en el flujo nuevo)
@@ -86,3 +86,9 @@ quién ve qué en la cartera.
   trató como cantera mientras la integración seguía sin commit. El índice se
   cerró por unidad funcional y pasó la suite completa: R1.1 arranca del árbol
   limpio y reutiliza esas piezas como código entregado, no como borrador.
+
+- L3 — 2026-12-01: T1 sin migración nueva (`asesores.estado`, `fecha_ingreso`,
+  `codigo_asesor` único; `grupo_cliente(grupo_id, fecha_salida)` ya existen).
+  T2 entrega `Asesor::scopeVisiblePorUsuario()` y `AsesorCarteraQuery` con
+  agregados por subconsulta. La suite del servicio cubre fail-closed, alcance
+  por rol, integrantes vigentes y número de consultas constante.
