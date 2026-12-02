@@ -16,7 +16,7 @@ class ClientePolicy
 {
     private const ADMIN_ROLES = ['super_admin', 'Jefe de operaciones', 'Jefe de creditos'];
 
-    private const CREATE_ROLES = ['super_admin', 'Jefe de operaciones'];
+    private const WRITE_ROLES = ['super_admin', 'Jefe de creditos'];
 
     public function viewAny(User $user): bool
     {
@@ -44,13 +44,17 @@ class ClientePolicy
         return $user->asesor !== null && $cliente->asesor_id === $user->asesor->id;
     }
 
+    /**
+     * Writing a client belongs to super_admin, Jefe de creditos and an advisor
+     * with a profile. Jefe de operaciones stays read-only (dominio §5).
+     */
     public function create(User $user): bool
     {
         if (! $user->active) {
             return false;
         }
 
-        if ($user->hasAnyRole(self::CREATE_ROLES)) {
+        if ($user->hasAnyRole(self::WRITE_ROLES)) {
             return true;
         }
 
@@ -59,7 +63,15 @@ class ClientePolicy
 
     public function update(User $user, Cliente $cliente): bool
     {
-        return $this->view($user, $cliente);
+        if (! $this->create($user)) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(self::WRITE_ROLES)) {
+            return true;
+        }
+
+        return $user->asesor !== null && $cliente->asesor_id === $user->asesor->id;
     }
 
     public function delete(User $user, Cliente $cliente): bool
