@@ -240,6 +240,36 @@ it('rechaza agregar dos veces al mismo integrante', function (): void {
     $this->assertSame(1, $grupo->todosLosIntegrantes()->count());
 });
 
+it('rechaza retirar un grupo con prestamo no terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+    $this->service->addMember($grupo, $cliente);
+    $this->newLoan($grupo, $estado);
+    $before = GrupoCliente::query()->where('cliente_id', $cliente->id)->firstOrFail()->getRawOriginal();
+
+    try {
+        $this->service->retireGroup($grupo);
+        $this->fail('Expected a DomainException.');
+    } catch (DomainException $exception) {
+        $this->assertSame('No se puede retirar un grupo con préstamos no terminales.', $exception->getMessage());
+    }
+
+    $this->assertSame(EstadoRegistro::Activo, $grupo->fresh()->estado);
+    $this->assertSame($before, GrupoCliente::query()->where('cliente_id', $cliente->id)->firstOrFail()->getRawOriginal());
+})->with('nonTerminalLoanStates');
+
+it('permite retirar un grupo con prestamo terminal', function (string $estado): void {
+    $grupo = Grupo::factory()->create();
+    $cliente = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
+    $this->service->addMember($grupo, $cliente);
+    $this->newLoan($grupo, $estado);
+
+    $this->assertTrue($this->service->retireGroup($grupo));
+    $this->assertSame(EstadoRegistro::Inactivo, $grupo->fresh()->estado);
+    $this->assertSame(0, $grupo->clientes()->count());
+    $this->assertSame(1, $grupo->exIntegrantes()->count());
+})->with('terminalLoanStates');
+
 it('retira el grupo cerrando al líder después de los demás integrantes', function (): void {
     $grupo = Grupo::factory()->create();
     $lider = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
@@ -260,12 +290,12 @@ it('reasigna el asesor del grupo y sus integrantes actuales sin alterar el histo
     $destino = Grupo::factory()->create();
     $actual = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
     $anterior = Cliente::factory()->create(['asesor_id' => $grupo->asesor_id]);
-    $this->service->addMember($grupo, $anterior);
-    $this->service->removeMember($grupo, $anterior);
-    // removeMember deactivated the empty group on a fresh instance; reload
-    // before flipping the state so the update actually writes.
-    $grupo->refresh();
-    $grupo->update(['estado' => EstadoRegistro::Activo]);
+    // Seed the former membership directly: the group was never retired and
+    // reactivated by hand (the retiro is terminal, dominio grupo §2).
+    GrupoCliente::factory()->create([
+        'grupo_id' => $grupo->id, 'cliente_id' => $anterior->id,
+        'fecha_ingreso' => '2026-01-01', 'fecha_salida' => '2026-01-15', 'estado' => EstadoRegistro::Inactivo,
+    ]);
     $this->service->addMember($grupo, $actual);
     $asesorAnterior = $anterior->fresh()->asesor_id;
 

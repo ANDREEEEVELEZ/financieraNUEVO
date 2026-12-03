@@ -24,63 +24,6 @@ use Illuminate\Support\Facades\DB;
  */
 class GrupoMembershipService
 {
-    public function activateGroup(Grupo $group, array $members, int|string $leader, ?string $entryDate = null): Grupo
-    {
-        return DB::transaction(function () use ($group, $members, $leader, $entryDate): Grupo {
-            $group = $this->lockGroups([$group->id])->firstOrFail();
-            $ids = array_map('intval', $members);
-            $clients = $this->lockClients($ids);
-
-            if ($group->estado !== EstadoRegistro::Inactivo) {
-                throw new DomainException('El grupo ya está activo.');
-            }
-            if (count($ids) < 2 || count(array_unique($ids)) !== count($ids) || ! in_array((int) $leader, $ids, true)) {
-                throw new DomainException('Seleccione al menos dos integrantes distintos y un líder entre ellos.');
-            }
-            if ($clients->count() !== count($ids) || $clients->contains(fn (Cliente $client): bool => $client->estado !== EstadoRegistro::Activo || $client->asesor_id !== $group->asesor_id)) {
-                throw new DomainException('Seleccione integrantes activos de la cartera del grupo.');
-            }
-            if (GrupoCliente::query()->where('grupo_id', $group->id)->whereNull('fecha_salida')->lockForUpdate()->first() !== null) {
-                throw new DomainException('El grupo conserva membresías vigentes. Revise sus integrantes antes de reactivarlo.');
-            }
-
-            // Reactivation flips the state first: addMember only accepts an
-            // active group. The whole operation stays in this transaction,
-            // so a failure rolls the state change back.
-            $group->update(['estado' => EstadoRegistro::Activo]);
-
-            foreach ($ids as $id) {
-                $this->addMember($group, $clients->find($id), $entryDate, $id === (int) $leader ? GrupoCliente::ROL_LIDER : GrupoCliente::ROL_MIEMBRO);
-            }
-
-            return $group;
-        });
-    }
-
-    public function activateGroups(array $activations): int
-    {
-        return DB::transaction(function () use ($activations): int {
-            $groups = $this->lockGroups(array_keys($activations))->keyBy('id');
-            $this->lockClients(array_merge([], ...array_column($activations, 'clientes')));
-
-            foreach ($activations as $id => $data) {
-                $group = $groups->get($id);
-                if ($group === null) {
-                    throw new DomainException('Uno de los grupos seleccionados ya no está disponible.');
-                }
-                $this->activateGroup($group, $data['clientes'], $data['lider_grupal'], $data['fecha_ingreso']);
-            }
-
-            return count($activations);
-        });
-    }
-
-    /**
-     * CU-1: create a group with its initial members and exactly one leader.
-     *
-     * The product range only applies when the group is born from a solicitud;
-     * a plain panel creation carries no product and keeps the minimum of two.
-     */
     public function createGroup(array $data, array $members, int|string $leader, ?ProductoFinanciero $producto = null): Grupo
     {
         return DB::transaction(function () use ($data, $members, $leader, $producto): Grupo {
@@ -145,6 +88,10 @@ class GrupoMembershipService
                 return false;
             }
 
+            if ($grupo->tienePrestamosNoTerminados()) {
+                throw new DomainException('No se puede retirar un grupo con préstamos no terminales.');
+            }
+
             $members = $this->lockCurrentClients($grupo)->sortBy(fn (Cliente $client): int => $this->currentMembership($grupo, $client)?->isLeader() ? 1 : 0);
 
             foreach ($members as $member) {
@@ -161,8 +108,8 @@ class GrupoMembershipService
     {
         return DB::transaction(function () use ($grupo, $data, $actor): Grupo {
             $grupo = $this->lockGroups([$grupo->id])->firstOrFail();
-            // Lifecycle is a guarded transition (activateGroup/retireGroup);
-            // an ordinary edit never writes estado.
+            // Lifecycle is a guarded transition (retireGroup only; a retired
+            // group is never reactivated); an ordinary edit never writes estado.
             unset($data['estado']);
             $advisorId = $data['asesor_id'] ?? $grupo->asesor_id;
             unset($data['asesor_id']);
